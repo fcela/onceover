@@ -33,9 +33,10 @@ def make_frames(n_rows: int):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint")
+    parser.add_argument("checkpoint", nargs="?", help="local Paddock checkpoint override")
     parser.add_argument("--kernel-pack")
     parser.add_argument("--gpu", type=int, default=0)
+    parser.add_argument("--device", choices=("auto", "cpu", "metal", "cuda"), default="auto")
     parser.add_argument("--rows", type=int, default=2048)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--estimators", type=int, default=4)
@@ -49,7 +50,7 @@ def main():
 
     import_seconds = time.perf_counter() - start
     start = time.perf_counter()
-    model = KumoModel(args.checkpoint, kernel_pack=args.kernel_pack, gpu=args.gpu)
+    model = KumoModel(args.checkpoint, kernel_pack=args.kernel_pack, gpu=args.gpu, device=args.device)
     load_seconds = time.perf_counter() - start
     options = {
         "target": "total",
@@ -74,6 +75,7 @@ def main():
     warm_median = statistics.median(warm_seconds)
     print(json.dumps({
         "system": platform.platform(),
+        "device": model.device,
         "rows": args.rows,
         "estimators": args.estimators,
         "alpha": options["alpha"],

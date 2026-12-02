@@ -106,9 +106,10 @@ workflow filename `kumo.yml`, and environment `pypi-kumo`.
 
 Set the same add-on version in `addons/kumo/pyproject.toml` and
 `addons/kumo/Cargo.toml`. Run the **Kumo wheels** workflow against the
-release commit to build and smoke-test all four wheels. To exercise CUDA
-inference, install the matching wheel on an NVIDIA machine and run
-`python -m pytest -q addons/kumo/tests` with `ONCEOVER_KUMO_MODEL` and
-`ONCEOVER_KUMO_KERNEL_PACK` set to the local checkpoint directory and
-kernel library. Once verified, push `kumo-vX.Y.Z` from that commit to
-publish the wheels to PyPI.
+release commit to build and smoke-test all five wheels. To exercise CUDA
+inference from the wheel's embedded kernels, install it on an NVIDIA machine
+and run `ONCEOVER_KUMO_TEST_LIVE=1 ONCEOVER_KUMO_TEST_DEVICE=cuda python -m pytest -q addons/kumo/tests`.
+The test loads the same Hugging Face checkpoint as `KumoModel()`. Once
+verified, push `kumo-vX.Y.Z` from that commit to publish the wheels to PyPI.
+Publish the add-on before the first `onceover` release that declares the
+`kumo` extra so `pip install 'onceover[kumo]'` can resolve both packages.

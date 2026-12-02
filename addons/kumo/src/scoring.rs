@@ -266,7 +266,7 @@ async fn query(
                 "unexpected Kumo regression output shape",
             ));
         }
-        for (&observed, values) in batch.iter().zip(quantiles.chunks_exact(QUANTILES)) {
+        for (&observed, values) in batch.iter().zip(quantiles.as_chunks::<QUANTILES>().0) {
             let [lower, median, upper] = [values[49], values[499], values[949]].map(f64::from);
             if !(lower.is_finite() && upper.is_finite() && lower <= median && median <= upper) {
                 return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));

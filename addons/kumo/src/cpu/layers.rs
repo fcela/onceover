@@ -1,0 +1,262 @@
+//! Transformer blocks for the Kumo small regressor. The graph follows NVIDIA
+//! SDM and Paddock's native backend (see licenses/Kumo-NOTICE.md).
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use super::math::{Matrix, dot, gelu, inv_rms, multiply, rms_norm, softmax};
+
+pub(super) type Weights = HashMap<String, Vec<f32>>;
+
+pub(super) fn take(weights: &mut Weights, name: &str) -> Vec<f32> {
+    weights.remove(name).expect("validated Kumo tensor schema")
+}
+
+pub(super) struct Linear {
+    weights: Vec<f32>,
+    bias: Vec<f32>,
+    width: usize,
+}
+
+impl Linear {
+    pub(super) fn load(weights: &mut Weights, name: &str) -> Self {
+        let values = take(weights, &format!("{name}.weight"));
+        let bias = take(weights, &format!("{name}.bias"));
+        let width = values.len() / bias.len();
+        Self {
+            weights: values,
+            bias,
+            width,
+        }
+    }
+
+    pub(super) fn apply(&self, input: &[f32]) -> Vec<f32> {
+        self.project(input, 0..self.bias.len())
+    }
+
+    fn project(&self, input: &[f32], outputs: Range<usize>) -> Vec<f32> {
+        let mut result = multiply(
+            Matrix::packed(input, self.width),
+            Matrix::packed(
+                &self.weights[outputs.start * self.width..outputs.end * self.width],
+                self.width,
+            )
+            .transpose(),
+        );
+        for row in result.chunks_exact_mut(outputs.len()) {
+            for (value, &bias) in row.iter_mut().zip(&self.bias[outputs.clone()]) {
+                *value += bias;
+            }
+        }
+        result
+    }
+}
+
+pub(super) struct KeyValues {
+    keys: Vec<f32>,
+    values: Vec<f32>,
+    length: usize,
+}
+
+pub(super) enum Scaling {
+    None,
+    Logarithmic,
+    Gated,
+}
+
+struct RotaryGate {
+    query_freq: Vec<f32>,
+    key_freq: Vec<f32>,
+    input: Linear,
+    output: Linear,
+}
+
+pub(super) struct Block {
+    width: usize,
+    heads: usize,
+    query_norm: Vec<f32>,
+    key_value_norm: Vec<f32>,
+    feed_norm: Vec<f32>,
+    qkv: Linear,
+    attention_out: Linear,
+    feed_in: Linear,
+    feed_out: Linear,
+    scales: Option<Vec<f32>>,
+    gate: Option<RotaryGate>,
+}
+
+impl Block {
+    pub(super) fn load(weights: &mut Weights, name: &str, heads: usize, scaling: Scaling) -> Self {
+        let query_norm = take(weights, &format!("{name}.query_norm.weight"));
+        let scales = match scaling {
+            Scaling::None => None,
+            _ => Some(take(
+                weights,
+                &format!("{name}.attn.sdpa.query_scaling.head_scale"),
+            )),
+        };
+        let gate = match scaling {
+            Scaling::Gated => Some(RotaryGate {
+                query_freq: take(weights, &format!("{name}.attn.query_transform.0.inv_freq")),
+                key_freq: take(weights, &format!("{name}.attn.key_transform.0.inv_freq")),
+                input: Linear::load(weights, &format!("{name}.attn.sdpa.query_scaling.gate.0")),
+                output: Linear::load(weights, &format!("{name}.attn.sdpa.query_scaling.gate.2")),
+            }),
+            _ => None,
+        };
+        Self {
+            width: query_norm.len(),
+            heads,
+            query_norm,
+            scales,
+            gate,
+            key_value_norm: take(weights, &format!("{name}.key_value_norm.weight")),
+            feed_norm: take(weights, &format!("{name}.mlp.0.weight")),
+            qkv: Linear::load(weights, &format!("{name}.attn.qkv_lin")),
+            attention_out: Linear::load(weights, &format!("{name}.attn.out_lin")),
+            feed_in: Linear::load(weights, &format!("{name}.mlp.1")),
+            feed_out: Linear::load(weights, &format!("{name}.mlp.3")),
+        }
+    }
+
+    pub(super) fn key_values(&self, mut input: Vec<f32>, length: usize) -> KeyValues {
+        rms_norm(&mut input, &self.key_value_norm);
+        let d = self.width;
+        let mut keys = self.qkv.project(&input, d..2 * d);
+        self.transform_heads(
+            &mut keys,
+            length,
+            self.gate.as_ref().map(|gate| gate.key_freq.as_slice()),
+        );
+        let values = self.qkv.project(&input, 2 * d..3 * d);
+        KeyValues {
+            keys,
+            values,
+            length,
+        }
+    }
+
+    pub(super) fn apply(&self, mut input: Vec<f32>, length: usize, cache: &KeyValues) -> Vec<f32> {
+        let mut queries = input.clone();
+        rms_norm(&mut queries, &self.query_norm);
+        let mut queries = self.qkv.project(&queries, 0..self.width);
+        self.transform_heads(
+            &mut queries,
+            length,
+            self.gate.as_ref().map(|gate| gate.query_freq.as_slice()),
+        );
+        if let Some(scales) = &self.scales {
+            let gate = self.gate.as_ref().map(|gate| {
+                let mut hidden = gate.input.apply(&queries);
+                gelu(&mut hidden);
+                gate.output.apply(&hidden)
+            });
+            let log_length = (cache.length as f32).ln();
+            let head_width = self.width / self.heads;
+            for (i, value) in queries.iter_mut().enumerate() {
+                *value *= log_length * scales[(i / head_width) % self.heads];
+                if let Some(gate) = &gate {
+                    *value *= 1.0 + gate[i].tanh();
+                }
+            }
+        }
+        let attention = self.attend(&queries, length, cache);
+        for (value, update) in input.iter_mut().zip(self.attention_out.apply(&attention)) {
+            *value += update;
+        }
+
+        let mut feed = input.clone();
+        rms_norm(&mut feed, &self.feed_norm);
+        let mut hidden = self.feed_in.apply(&feed);
+        gelu(&mut hidden);
+        for (value, update) in input.iter_mut().zip(self.feed_out.apply(&hidden)) {
+            *value += update;
+        }
+        input
+    }
+
+    fn transform_heads(&self, values: &mut [f32], length: usize, frequencies: Option<&[f32]>) {
+        let head_width = self.width / self.heads;
+        let rotations = frequencies.map(|frequency| {
+            (0..length)
+                .flat_map(|position| {
+                    frequency
+                        .iter()
+                        .map(move |value| (position as f32 * value).sin_cos())
+                })
+                .collect::<Vec<_>>()
+        });
+        for (i, head) in values.chunks_exact_mut(head_width).enumerate() {
+            if let Some(rotations) = &rotations {
+                let half = head_width / 2;
+                let position = (i / self.heads) % length;
+                let (left, right) = head.split_at_mut(head_width / 2);
+                for ((a, b), &(sin, cos)) in left
+                    .iter_mut()
+                    .zip(right)
+                    .zip(&rotations[position * half..(position + 1) * half])
+                {
+                    (*a, *b) = (*a * cos - *b * sin, *b * cos + *a * sin);
+                }
+            }
+            let inv = inv_rms(head, 1e-6);
+            for value in head {
+                *value *= inv;
+            }
+        }
+    }
+
+    fn attend(&self, queries: &[f32], length: usize, cache: &KeyValues) -> Vec<f32> {
+        const QUERY_TILE: usize = 128;
+        let d = self.width;
+        let head_width = d / self.heads;
+        let scale = (head_width as f32).sqrt().recip();
+        let mut output = vec![0.0; queries.len()];
+        let groups = queries
+            .chunks_exact(length * d)
+            .zip(cache.keys.chunks_exact(cache.length * d))
+            .zip(cache.values.chunks_exact(cache.length * d))
+            .zip(output.chunks_exact_mut(length * d));
+        for (((query, key), value), output) in groups {
+            for offset in (0..d).step_by(head_width) {
+                if cache.length <= 16 {
+                    let range = offset..offset + head_width;
+                    let mut scores = [0.0; 16];
+                    let scores = &mut scores[..cache.length];
+                    for (input, output) in query.chunks_exact(d).zip(output.chunks_exact_mut(d)) {
+                        for (score, row) in scores.iter_mut().zip(key.chunks_exact(d)) {
+                            *score = dot(&input[range.clone()], &row[range.clone()]);
+                        }
+                        softmax(scores, scale);
+                        let head = &mut output[range.clone()];
+                        for (&weight, row) in scores.iter().zip(value.chunks_exact(d)) {
+                            for (cell, &feature) in head.iter_mut().zip(&row[range.clone()]) {
+                                *cell += weight * feature;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let keys = Matrix::strided(&key[offset..], cache.length, head_width, d).transpose();
+                let values = Matrix::strided(&value[offset..], cache.length, head_width, d);
+                for start in (0..length).step_by(QUERY_TILE) {
+                    let rows = QUERY_TILE.min(length - start);
+                    let query = Matrix::strided(&query[start * d + offset..], rows, head_width, d);
+                    let mut scores = multiply(query, keys);
+                    for row in scores.chunks_exact_mut(cache.length) {
+                        softmax(row, scale);
+                    }
+                    let attended = multiply(Matrix::packed(&scores, cache.length), values);
+                    let dest = &mut output[start * d..(start + rows) * d];
+                    for (head, row) in attended
+                        .chunks_exact(head_width)
+                        .zip(dest.chunks_exact_mut(d))
+                    {
+                        row[offset..offset + head_width].copy_from_slice(head);
+                    }
+                }
+            }
+        }
+        output
+    }
+}

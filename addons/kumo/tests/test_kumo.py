@@ -1,3 +1,4 @@
+import hashlib
 import os
 
 import polars as pl
@@ -5,6 +6,69 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from onceover_kumo import KumoModel
+from onceover_kumo import _checkpoint
+
+
+def test_checkpoint_uses_configured_mirror_and_reuses_prepared_weights(monkeypatch, tmp_path):
+    import huggingface_hub
+    import huggingface_hub.constants
+
+    requests = []
+    source = tmp_path / "regressor.pt"
+    source.write_bytes(b"checkpoint")
+
+    def download(**options):
+        requests.append(options)
+        return source
+
+    def convert(checkpoint, output):
+        assert checkpoint.read() == b"checkpoint"
+        output.write_bytes(b"weights")
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HOME", str(tmp_path / "hub"))
+    monkeypatch.setattr(_checkpoint, "_SHA256", hashlib.sha256(b"checkpoint").hexdigest())
+    monkeypatch.setattr(_checkpoint, "_write_safetensors", convert)
+    monkeypatch.setenv("HF_ENDPOINT", "https://mirror.example")
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+
+    cache = _checkpoint.checkpoint_path()
+    assert (cache / "model.safetensors").read_bytes() == b"weights"
+    assert (cache / "config.json").is_file()
+    assert _checkpoint.checkpoint_path() == cache
+    assert requests == [{
+        "repo_id": _checkpoint._REPO,
+        "filename": _checkpoint._WEIGHTS,
+        "revision": _checkpoint._REVISION,
+        "endpoint": "https://mirror.example",
+        "token": False,
+    }]
+
+
+def test_local_checkpoint_avoids_hub_and_validates_the_file_with_a_warm_cache(monkeypatch, tmp_path):
+    import huggingface_hub
+    import huggingface_hub.constants
+
+    source = tmp_path / "regressor.pt"
+    source.write_bytes(b"offline checkpoint")
+
+    def download(**_options):
+        pytest.fail("Local checkpoint preparation tried to download weights")
+
+    def convert(checkpoint, output):
+        output.write_bytes(checkpoint.read())
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HOME", str(tmp_path / "hub"))
+    monkeypatch.setattr(_checkpoint, "_SHA256", hashlib.sha256(b"offline checkpoint").hexdigest())
+    monkeypatch.setattr(_checkpoint, "_write_safetensors", convert)
+
+    cache = _checkpoint.checkpoint_path(local_file=source)
+    assert (cache / "model.safetensors").read_bytes() == b"offline checkpoint"
+    assert _checkpoint.checkpoint_path() == cache
+    source.write_bytes(b"incomplete download")
+    with pytest.raises(ValueError, match="Checkpoint does not match"):
+        KumoModel(model_path=source, device="cpu")
 
 
 def test_reports_missing_checkpoint(tmp_path):
@@ -14,9 +78,12 @@ def test_reports_missing_checkpoint(tmp_path):
 
 def test_scores_held_out_rows_and_preserves_source_positions():
     checkpoint = os.environ.get("ONCEOVER_KUMO_MODEL")
-    if checkpoint is None:
-        pytest.skip("set ONCEOVER_KUMO_MODEL to a local Kumo regression checkpoint")
-    model = KumoModel(checkpoint, kernel_pack=os.environ.get("ONCEOVER_KUMO_KERNEL_PACK"))
+    if checkpoint is None and os.environ.get("ONCEOVER_KUMO_TEST_LIVE") != "1":
+        pytest.skip("set ONCEOVER_KUMO_TEST_LIVE=1 on a supported GPU host")
+    device = os.environ.get("ONCEOVER_KUMO_TEST_DEVICE", "auto")
+    model = KumoModel(checkpoint, device=device, kernel_pack=os.environ.get("ONCEOVER_KUMO_KERNEL_PACK"))
+    if device != "auto":
+        assert model.device == device
     n_rows = 240
     x = [i % 31 for i in range(n_rows)]
     y = [5 * value + i % 3 for i, value in enumerate(x)]

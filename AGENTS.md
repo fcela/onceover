@@ -233,6 +233,13 @@ worked examples.
   before acting on it; the evidence metrics state exactly what
   was measured, on how many rows.
 
+## Kumo anomaly scoring
+
+Install [`onceover[kumo]`](addons/kumo/README.md) to use `onceover.KumoModel`
+for conditional numeric anomaly scores. The result
+is a ranked Polars DataFrame with held-out row positions and prediction
+intervals.
+
 ## Working on this repository
 
 Build, test, benchmark, and contribution rules live in

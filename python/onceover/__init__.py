@@ -80,6 +80,20 @@ RECOMMENDED_DETECTORS = _RecommendedDetectors(
 del _registry
 
 
+def __getattr__(name: str):
+    if name == "KumoModel":
+        try:
+            from onceover_kumo import KumoModel
+        except ModuleNotFoundError as exc:
+            if exc.name != "onceover_kumo":
+                raise
+            raise AttributeError(
+                "Install Kumo support with pip install 'onceover[kumo]'"
+            ) from exc
+        return KumoModel
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def partition_scagnostics(
     df, *, pairs=None, partition_by=None, metrics=None, seed: int = 0
 ) -> dict:

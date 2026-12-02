@@ -4,33 +4,27 @@ Score numeric values that are unusual given the other fields in their row.
 The optional Python wheel embeds Paddock's Kumo Tabular engine and uses
 a local regression checkpoint. It runs inference in the Python process.
 
-## Build and use
+## Install and use
 
-Build an architecture-specific wheel from this directory and install it
-into your environment.
+Install onceover with the Kumo extra into your Python environment.
 
 ```sh
-python -m pip install 'maturin>=1.15,<2'
-maturin build --release --locked --out dist
-python -m pip install dist/onceover_kumo-*.whl
+python -m pip install 'onceover[kumo]'
 ```
 
-On Apple Silicon, the wheel targets macOS 26 for Paddock's Metal kernels.
-
-Use a directory containing `config.json` and `model.safetensors` from
-Paddock's [Kumo model catalog](https://github.com/truespar/paddock/blob/a10f501b67a91f576a696deb96cdc02094f66438/crates/paddock-manager/models.toml).
-On Apple Silicon the constructor uses Metal. On supported NVIDIA hardware,
-including Linux x86-64, Linux ARM64 (DGX Spark), and Windows x86-64, pass
-`kernel_pack=...` with the path to a CUDA kernel library for your hardware.
-Build that library from the [pinned Paddock revision](https://github.com/truespar/paddock/tree/a10f501b67a91f576a696deb96cdc02094f66438/packs/cuda).
-You can select its device with `gpu=0` (the default). The add-on requires
-one of these GPU backends. The base onceover installation supports its usual
-five wheel targets, including Intel macOS and CPU-only machines.
+`onceover.KumoModel()` downloads and caches the small NVIDIA regression checkpoint
+from Hugging Face on first use. Subsequent runs reuse the prepared weights.
+The wheel contains its inference engine. `onceover.KumoModel()` uses an available
+Metal or CUDA backend and falls back to native CPU inference for the
+small regressor. Select the CPU explicitly with `onceover.KumoModel(device="cpu")`
+and read `model.device` to see which backend loaded. The Apple Silicon
+wheel targets macOS 26 or newer. The Intel Mac wheel uses the CPU backend.
+[NVIDIA checkpoint](https://huggingface.co/nvidia/Kumo-Tabular/tree/3c3e10bbdb590ace29e7026847f92db3c603096d/small)
 
 ```python
-from onceover_kumo import KumoModel
+import onceover
 
-model = KumoModel("/models/kumo-tabular-small-regression")
+model = onceover.KumoModel()
 scores = model.anomalies(
     df,
     target="invoice_total",
@@ -51,6 +45,21 @@ codes to strings if their distances have no meaning. Null and non-finite
 feature cells are treated as missing. Targets use finite integer or
 floating-point values. Cast decimal inputs to floating point to score them.
 
+### Corporate mirrors
+
+Set `HF_ENDPOINT` to your organization's Hugging Face-compatible mirror URL,
+or pass `onceover.KumoModel(endpoint="https://your-hub-mirror.example")`. The mirror
+must serve `nvidia/Kumo-Tabular` at the pinned revision above. Set `HF_TOKEN`
+when the endpoint requires bearer authentication. The local cache is shared
+across endpoints for these identical weights.
+
+### Offline checkpoints
+
+Download NVIDIA's [pinned `regressor.pt`](https://huggingface.co/nvidia/Kumo-Tabular/resolve/3c3e10bbdb590ace29e7026847f92db3c603096d/small/regressor.pt)
+on a connected machine and copy it to the offline machine. Pass its path to
+`onceover.KumoModel(model_path=r"C:\weights\regressor.pt")`. The add-on verifies
+the file and prepares its local cache offline.
+
 ## What the result measures
 
 The seed determines a uniform sample and split of eligible row positions.
@@ -70,6 +79,6 @@ correction in the numerator and denominator. It sets `is_anomaly`
 using `alpha`. The threshold applies per scored row, and the calibration
 assumes comparable rows.
 
-From the repository root, run `python benchmarks/kumo_embedded.py
-/path/to/checkpoint` to measure startup, warm scoring, and flagged rows
-on a synthetic table with planted departures.
+From the repository root, run `python benchmarks/kumo_embedded.py` to measure
+startup, warm scoring, and flagged rows on a synthetic table with planted
+departures. Pass `--device cpu` to measure native CPU inference.

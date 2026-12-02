@@ -28,18 +28,28 @@ jobs:
             runner: macos-26
             manylinux: 'off'
             python: python
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            manylinux: 'off'
+            python: python
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
             manylinux: '2_28'
             python: python3.13
+            cuda-platform: linux-x86_64
+            cuda-arches: '86,100,120'
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             manylinux: '2_28'
             python: python3.13
+            cuda-platform: linux-sbsa
+            cuda-arches: '121'
           - target: x86_64-pc-windows-msvc
             runner: windows-2022
             manylinux: 'off'
             python: python
+            cuda-platform: windows-x86_64
+            cuda-arches: '86,100,120'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -64,18 +74,58 @@ jobs:
               raise SystemExit(f'Expected kumo-v{version}, got {tag}')
           PY
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v6
+        if: matrix.cuda-platform
+        with:
+          repository: truespar/paddock
+          ref: a10f501b67a91f576a696deb96cdc02094f66438
+          path: .kumo-paddock
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build embedded CUDA kernels on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CUDA_PATH = Join-Path $env:RUNNER_TEMP 'kumo-cuda'
+          python addons/kumo/ci/prepare_cuda.py windows-x86_64 $env:CUDA_PATH addons/kumo/licenses/CUDA-runtime.txt
+          $env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
+          Push-Location .kumo-paddock/packs/cuda
+          try {
+            & .\build.ps1 -Static -Arches '${{ matrix.cuda-arches }}' -Threads 2
+            $pack = (Resolve-Path 'build').Path
+          } finally {
+            Pop-Location
+          }
+          "CUDA_PATH=$env:CUDA_PATH" >> $env:GITHUB_ENV
+          "PADDOCK_PACK_LIB=$pack" >> $env:GITHUB_ENV
       - uses: PyO3/maturin-action@v1
         with:
           working-directory: addons/kumo
           maturin-version: v1.15.0
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          args: --release --locked --jobs 2 --out dist --interpreter ${{ matrix.python }}
+          args: --release --locked --jobs 2 --out dist --interpreter ${{ matrix.python }} ${{ matrix.cuda-platform && '--features embedded-cuda' || '' }}
+          before-script-linux: |
+            export CUDA_HOME=/tmp/onceover-kumo-cuda
+            /opt/python/cp313-cp313/bin/python ci/prepare_cuda.py '${{ matrix.cuda-platform }}' "$CUDA_HOME" licenses/CUDA-runtime.txt
+            export PATH="$CUDA_HOME/bin:$PATH"
+            export PADDOCK_PACK_LIB=/tmp/onceover-kumo-kernels
+            PD_PACK_OUT="$PADDOCK_PACK_LIB" PD_BUILD_THREADS=2 bash ../../.kumo-paddock/packs/cuda/build.sh --static '${{ matrix.cuda-arches }}'
           sccache: true
       - name: Install wheel and smoke-test import
+        env:
+          EXPECT_EMBEDDED_CUDA: ${{ matrix.cuda-platform && '1' || '0' }}
         run: |
           python -m pip install --only-binary=:all: addons/kumo/dist/*.whl pytest
+          python -c 'import os; from onceover_kumo._native import _embedded_cuda; assert _embedded_cuda == (os.environ["EXPECT_EMBEDDED_CUDA"] == "1")'
           python -m pytest -q addons/kumo/tests
+      - name: Smoke-test live CPU inference
+        if: runner.os == 'Linux' || runner.os == 'Windows' || matrix.target == 'x86_64-apple-darwin'
+        env:
+          ONCEOVER_KUMO_TEST_LIVE: '1'
+          ONCEOVER_KUMO_TEST_DEVICE: cpu
+        run: python -m pytest -q addons/kumo/tests -k scores_held_out_rows
       - uses: actions/upload-artifact@v6
         with:
           name: kumo-${{ matrix.target }}

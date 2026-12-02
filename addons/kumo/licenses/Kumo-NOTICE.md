@@ -6,6 +6,9 @@ NVIDIA/structured-data-models at
 `5d663369ff8ead4a78c910dbb8483d558e46627b`:
 https://github.com/NVIDIA/structured-data-models
 
+onceover-kumo's native CPU implementation follows the same graph and uses
+Paddock's tabular inference interface.
+
 Architecture references: `sdm/models/kumo/tabular/`,
 `sdm/models/tabfm/cell_embedding.py`, `sdm/nn/`, and `sdm/processing/`.
 Paddock replaces the Python/PyTorch execution with its own bounded Metal
