@@ -1,0 +1,103 @@
+name: Kumo wheels
+
+on:
+  push:
+    tags: ['kumo-v*']
+  pull_request:
+    paths:
+      - 'addons/kumo/**'
+      - '.github/workflows/kumo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Kumo wheel / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-26
+            manylinux: 'off'
+            python: python
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            manylinux: '2_28'
+            python: python3.13
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            manylinux: '2_28'
+            python: python3.13
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+            manylinux: 'off'
+            python: python
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Check package version and release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          addon = Path('addons/kumo')
+          version = tomllib.loads((addon / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
+          rust_version = tomllib.loads((addon / 'Cargo.toml').read_text(encoding='utf-8'))['package']['version']
+          if version != rust_version:
+              raise SystemExit(f'Kumo versions differ: Python {version}, Rust {rust_version}')
+          tag = os.environ['RELEASE_TAG']
+          if tag and tag != f'kumo-v{version}':
+              raise SystemExit(f'Expected kumo-v{version}, got {tag}')
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: addons/kumo
+          maturin-version: v1.15.0
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --locked --jobs 2 --out dist --interpreter ${{ matrix.python }}
+          sccache: true
+      - name: Install wheel and smoke-test import
+        run: |
+          python -m pip install --only-binary=:all: addons/kumo/dist/*.whl pytest
+          python -m pytest -q addons/kumo/tests
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kumo-${{ matrix.target }}
+          path: addons/kumo/dist/*.whl
+          if-no-files-found: error
+
+  pypi:
+    name: Publish Kumo wheels to PyPI
+    needs: wheels
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/kumo-v')
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi-kumo
+      url: https://pypi.org/project/onceover-kumo/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: kumo-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
