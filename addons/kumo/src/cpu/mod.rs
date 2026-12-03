@@ -509,10 +509,10 @@ impl RowEmbedding {
                         .sum::<f32>(),
                 );
             }
-            let mut fourier = vec![0.0; rows * GROUP * FOURIER];
+            let mut fourier_values = vec![0.0; rows * GROUP * FOURIER];
             for (row, dest) in values
                 .chunks_exact(cols)
-                .zip(fourier.as_chunks_mut::<{ GROUP * FOURIER }>().0)
+                .zip(fourier_values.as_chunks_mut::<{ GROUP * FOURIER }>().0)
             {
                 for (group, &source) in source_columns.iter().enumerate() {
                     let x = if row[source].is_nan() {
@@ -528,7 +528,7 @@ impl RowEmbedding {
                 }
             }
             let mut column = multiply(
-                Matrix::packed(&fourier, GROUP * FOURIER),
+                Matrix::packed(&fourier_values, GROUP * FOURIER),
                 Matrix::packed(&weights, GROUP * FOURIER).transpose(),
             );
             for (i, (row, cells)) in values
