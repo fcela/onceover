@@ -8,6 +8,7 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import sdm
 import torch
 from onceover_kumo import KumoModel
@@ -30,17 +31,29 @@ def main():
     parser.add_argument("--checkpoint", help="local Kumo checkpoint override")
     parser.add_argument("--estimators", type=int, default=4)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--extra-features", type=int, default=0, help="independent Gaussian features")
     parser.add_argument("--nvidia-threads", type=int)
     parser.add_argument("--nvidia-batch", type=int, default=1, help="0 batches as many estimators as possible")
     args = parser.parse_args()
     if not 1 <= args.estimators <= 16 or args.runs < 1 or args.nvidia_batch < 0:
         parser.error("use 1–16 estimators, a positive run count, and a nonnegative NVIDIA batch size")
+    if not 0 <= args.extra_features <= 82:
+        parser.error("use 0–82 extra features to stay within the query cell limit")
     if args.nvidia_threads is not None:
         if args.nvidia_threads < 1:
             parser.error("NVIDIA thread count must be positive")
         torch.set_num_threads(args.nvidia_threads)
 
     _, invoices, planted = make_frames(_ROWS)
+    features = _FEATURES.copy()
+    if args.extra_features:
+        rng = np.random.default_rng(_SEED)
+        extra = [
+            pl.Series(f"noise_{i}", rng.standard_normal(_ROWS))
+            for i in range(args.extra_features)
+        ]
+        invoices = invoices.with_columns(extra)
+        features.extend(column.name for column in extra)
     order = np.loadtxt(args.row_order, dtype=np.int64)
     if sorted(order) != list(range(_ROWS)):
         parser.error(f"row_order must contain each position from 0 through {_ROWS - 1}")
@@ -72,7 +85,7 @@ def main():
 
     def run_native():
         scores = native.anomalies(
-            invoices, target="total", features=_FEATURES, alpha=_ALPHA, seed=_SEED,
+            invoices, target="total", features=features, alpha=_ALPHA, seed=_SEED,
             num_estimators=args.estimators,
         )
         assert set(scores["__row"]) == expected_ids, "row split differs from the native sampler"
