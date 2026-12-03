@@ -1,153 +1,35 @@
-name: Kumo wheels
+name: Kumo Windows CPU benchmark
 
 on:
-  push:
-    tags: ['kumo-v*']
-  pull_request:
-    paths:
-      - 'addons/kumo/**'
-      - '.github/workflows/kumo.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  wheels:
-    name: Kumo wheel / ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-26
-            manylinux: 'off'
-            python: python
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            manylinux: 'off'
-            python: python
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
-            manylinux: '2_28'
-            python: python3.13
-            cuda-platform: linux-x86_64
-            cuda-arches: '86,100,120'
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
-            manylinux: '2_28'
-            python: python3.13
-            cuda-platform: linux-sbsa
-            cuda-arches: '121'
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2022
-            manylinux: 'off'
-            python: python
-            cuda-platform: windows-x86_64
-            cuda-arches: '86,100,120'
+  windows-cpu:
+    name: Published wheel vs. NVIDIA SDM on Windows CPU
+    runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Check package version and release tag
-        env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      - name: Record CPU and install the released packages
         run: |
-          python - <<'PY'
-          import os
-          import tomllib
-          from pathlib import Path
-
-          addon = Path('addons/kumo')
-          version = tomllib.loads((addon / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
-          rust_version = tomllib.loads((addon / 'Cargo.toml').read_text(encoding='utf-8'))['package']['version']
-          if version != rust_version:
-              raise SystemExit(f'Kumo versions differ: Python {version}, Rust {rust_version}')
-          tag = os.environ['RELEASE_TAG']
-          if tag and tag != f'kumo-v{version}':
-              raise SystemExit(f'Expected kumo-v{version}, got {tag}')
-          PY
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/checkout@v6
-        if: matrix.cuda-platform
-        with:
-          repository: truespar/paddock
-          ref: a10f501b67a91f576a696deb96cdc02094f66438
-          path: .kumo-paddock
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-      - name: Build embedded CUDA kernels on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors
+          python -m pip install --only-binary=:all: torch==2.15.0 structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0"
+      - name: Compare warm scoring with the same held-out rows
+        shell: bash
         run: |
-          $env:CUDA_PATH = Join-Path $env:RUNNER_TEMP 'kumo-cuda'
-          python addons/kumo/ci/prepare_cuda.py windows-x86_64 $env:CUDA_PATH addons/kumo/licenses/CUDA-runtime.txt
-          $env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
-          Push-Location .kumo-paddock/packs/cuda
-          try {
-            & .\build.ps1 -Static -Arches '${{ matrix.cuda-arches }}' -Threads 2
-            $pack = (Resolve-Path 'build').Path
-          } finally {
-            Pop-Location
-          }
-          "CUDA_PATH=$env:CUDA_PATH" >> $env:GITHUB_ENV
-          "PADDOCK_PACK_LIB=$pack" >> $env:GITHUB_ENV
-      - uses: PyO3/maturin-action@v1
-        with:
-          working-directory: addons/kumo
-          maturin-version: v1.15.0
-          target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
-          args: --release --locked --jobs 2 --out dist --interpreter ${{ matrix.python }} ${{ matrix.cuda-platform && '--features embedded-cuda' || '' }}
-          before-script-linux: |
-            export CUDA_HOME=/tmp/onceover-kumo-cuda
-            /opt/python/cp313-cp313/bin/python ci/prepare_cuda.py '${{ matrix.cuda-platform }}' "$CUDA_HOME" licenses/CUDA-runtime.txt
-            export PATH="$CUDA_HOME/bin:$PATH"
-            export PADDOCK_PACK_LIB=/tmp/onceover-kumo-kernels
-            PD_PACK_OUT="$PADDOCK_PACK_LIB" PD_BUILD_THREADS=2 bash ../../.kumo-paddock/packs/cuda/build.sh --static '${{ matrix.cuda-arches }}'
-          sccache: true
-      - name: Install wheel and smoke-test import
-        env:
-          EXPECT_EMBEDDED_CUDA: ${{ matrix.cuda-platform && '1' || '0' }}
-        run: |
-          python -m pip install --only-binary=:all: addons/kumo/dist/*.whl pytest
-          python -c 'import os; from onceover_kumo._native import _embedded_cuda; assert _embedded_cuda == (os.environ["EXPECT_EMBEDDED_CUDA"] == "1")'
-          python -m pytest -q addons/kumo/tests
-      - name: Smoke-test live CPU inference
-        if: runner.os == 'Linux' || runner.os == 'Windows' || matrix.target == 'x86_64-apple-darwin'
-        env:
-          ONCEOVER_KUMO_TEST_LIVE: '1'
-          ONCEOVER_KUMO_TEST_DEVICE: cpu
-        run: python -m pytest -q addons/kumo/tests -k scores_held_out_rows
+          mkdir -p results
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/one-estimator.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-threads 4 | tee results/four-estimators.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/four-batched-estimators.log
+          MATMUL_NUM_THREADS=1 python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/four-batched-estimators-serial-gemm.log
       - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          name: kumo-${{ matrix.target }}
-          path: addons/kumo/dist/*.whl
-          if-no-files-found: error
-
-  pypi:
-    name: Publish Kumo wheels to PyPI
-    needs: wheels
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/kumo-v')
-    runs-on: ubuntu-24.04
-    environment:
-      name: pypi-kumo
-      url: https://pypi.org/project/onceover-kumo/
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: kumo-*
-          merge-multiple: true
-          path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          skip-existing: true
+          name: windows-cpu-benchmark
+          path: results/

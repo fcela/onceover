@@ -7,10 +7,10 @@ from statistics import median
 from time import perf_counter
 
 import numpy as np
-import onceover
 import pandas as pd
 import sdm
 import torch
+from onceover_kumo import KumoModel
 
 from kumo_embedded import make_frames
 
@@ -46,7 +46,7 @@ def main():
         parser.error(f"row_order must contain each position from 0 through {_ROWS - 1}")
 
     start = perf_counter()
-    native = onceover.KumoModel(model_path=args.checkpoint, device="cpu")
+    native = KumoModel(model_path=args.checkpoint, device="cpu")
     native_load = perf_counter() - start
     start = perf_counter()
     nvidia = sdm.models.KumoTabular(task="regression", size="small", device="cpu")
