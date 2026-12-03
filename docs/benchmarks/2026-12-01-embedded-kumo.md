@@ -209,3 +209,42 @@ empty.
 
 [Windows run](https://github.com/fcela/onceover/actions/runs/47027552138) ·
 [Linux run](https://github.com/fcela/onceover/actions/runs/47027708179)
+
+## CPU scheduling and kernel changes
+
+The Windows and Linux 0.1.1 candidate uses one Rayon pool. Wide query batches run one
+estimator at a time, with rows distributed across workers. A single
+estimator uses the same workers during fitting. The CPU backend also
+uses F32 SIMD GEMM on Windows and Linux, vectorizes Fourier projections
+and attention reductions, and combines key and value projections.
+
+The warm scan protocol above also ran with 40 independent Gaussian
+features added to the three invoice features. Both implementations
+used the same checkpoint bytes, held-out positions, query batch sizes,
+and estimator counts. On the hosted runners, NVIDIA SDM used
+four CPU threads. The 43-feature runs below used batched estimators.
+Both implementations flagged nine planted invoices and no other rows.
+
+| Host | Features | Estimators | Native candidate | NVIDIA SDM |
+| --- | ---: | ---: | ---: | ---: |
+| Windows x86-64, AMD | 3 | 1 | 1.20 s | 1.21 s |
+| Windows x86-64, AMD | 3 | 4, batched | 3.71 s | 5.25 s |
+| Windows x86-64, AMD | 43 | 4, batched | 11.61 s | 18.04 s |
+| Linux x86-64, Intel Xeon 6975P-C | 3 | 1 | 0.82 s | 0.63 s |
+| Linux x86-64, Intel Xeon 6975P-C | 3 | 4, batched | 2.54 s | 2.38 s |
+| Linux x86-64, Intel Xeon 6975P-C | 43 | 4, batched | 9.16 s | 11.89 s |
+| Linux ARM64, Neoverse-N2 | 3 | 1 | 1.08 s | 1.02 s |
+| Linux ARM64, Neoverse-N2 | 3 | 4, batched | 3.73 s | 3.86 s |
+| Linux ARM64, Neoverse-N2 | 43 | 4, batched | 10.52 s | 9.69 s |
+| macOS ARM64, Apple M4 | 3 | 4, batched | 1.87 s | 2.70 s |
+| macOS ARM64, Apple M4 | 43 | 4, batched | 7.61 s | 10.25 s |
+
+On the same Intel runner, the released 0.1.0 wheel took 1.04 seconds with
+one estimator and 3.72 seconds with four batched estimators. The same
+ARM64 runner measured 1.63 and 5.96 seconds, respectively. Windows
+measured 1.27 and 4.41 seconds. The candidate narrows the measured gap
+on the remaining slower cases, and the results depend on the CPU and
+input shape. [Hosted benchmarks](https://github.com/fcela/onceover/actions/runs/47033442626)
+
+To run the 43-feature fixture, add `--extra-features 40` to the
+comparison command with `--nvidia-batch 0 --nvidia-threads 4`.
