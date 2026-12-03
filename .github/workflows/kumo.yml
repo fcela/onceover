@@ -20,21 +20,36 @@ jobs:
         include:
           - platform: linux-x86_64
             runner: ubuntu-24.04
+          - platform: linux-x86_64-22
+            runner: ubuntu-22.04
     steps:
+      - name: Identify the allocated CPU
+        id: host
+        run: |
+          lscpu | sed -n '1,25p'
+          if [[ "$(lscpu)" == *GenuineIntel* ]]; then
+            echo "intel=yes" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v6
+        if: steps.host.outputs.intel == 'yes'
       - uses: actions/setup-python@v6
+        if: steps.host.outputs.intel == 'yes'
         with:
           python-version: '3.13'
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.host.outputs.intel == 'yes'
       - uses: Swatinem/rust-cache@v2
+        if: steps.host.outputs.intel == 'yes'
         with:
           workspaces: addons/kumo
       - name: Build the candidate CPU wheel
+        if: steps.host.outputs.intel == 'yes'
         working-directory: addons/kumo
         run: |
           python -m pip install maturin==1.15.0
           python -m maturin build --release --locked --out dist --jobs 2 --interpreter python
       - name: Install the published add-on and NVIDIA SDM
+        if: steps.host.outputs.intel == 'yes'
         run: |
           python -c 'import os, platform; print(platform.platform(), os.cpu_count(), platform.processor(), os.environ.get("PROCESSOR_IDENTIFIER"))'
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -45,6 +60,7 @@ jobs:
           fi
           python -m pip install --only-binary=:all: structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0" pytest
       - name: Benchmark the candidate and check CPU inference
+        if: steps.host.outputs.intel == 'yes'
         env:
           ONCEOVER_KUMO_TEST_LIVE: '1'
           ONCEOVER_KUMO_TEST_DEVICE: cpu
@@ -55,7 +71,7 @@ jobs:
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --runs 5 --nvidia-threads 4 | tee results/candidate-one-estimator.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --extra-features 1 --runs 5 --nvidia-threads 4 | tee results/candidate-distinct.log
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && steps.host.outputs.intel == 'yes'
         with:
           name: candidate-${{ matrix.platform }}-cpu-benchmark
           path: results/
