@@ -5,6 +5,7 @@
 
 mod layers;
 mod math;
+pub(crate) mod recipe;
 
 use std::path::Path;
 
@@ -18,6 +19,7 @@ use math::{Matrix, fourier, gelu, multiply, rms_norm};
 
 const READOUT_TOKENS: usize = 4;
 // Limit concurrent scratch space on wide tables and large context sets.
+const QUERY_TILE_CELLS: usize = 4_096;
 const MAX_PARALLEL_CELLS: usize = 32_768;
 
 pub(crate) struct CpuKumo {
@@ -169,7 +171,18 @@ impl CpuKumo {
         rows: usize,
     ) -> Result<Output, String> {
         Self::check_query(context, values, rows)?;
-        self.predict_query(context, values, rows).map(output)
+        if values.len() <= QUERY_TILE_CELLS {
+            return self.predict_query(context, values, rows).map(output);
+        }
+        // Each row attends to the fitted context independently. Bound the
+        // row embedding scratch per estimator on wide tables.
+        let columns = context.categorical.len();
+        let tile = (QUERY_TILE_CELLS / columns).max(1) * columns;
+        let mut result = Vec::new();
+        for chunk in values.chunks(tile) {
+            result.extend(self.predict_query(context, chunk, chunk.len() / columns)?);
+        }
+        Ok(output(result))
     }
 
     fn predict_query(
@@ -248,7 +261,10 @@ impl TabularBackend for CpuKumo {
         // Query rows attend only to their own row tokens and the fitted
         // context. Splitting the batch leaves that context and row order intact.
         let columns = context.categorical.len();
-        let cells = rows.div_ceil(self.workers.current_num_threads()) * columns;
+        let tile_rows = rows
+            .div_ceil(self.workers.current_num_threads())
+            .min((QUERY_TILE_CELLS / columns).max(1));
+        let cells = tile_rows * columns;
         let batches: Vec<_> = self.workers.install(|| {
             values
                 .par_chunks(cells)
@@ -291,27 +307,13 @@ impl TabularBackend for CpuKumo {
         if let ([context], [values]) = (contexts, inputs) {
             return self.query(context, values, rows).map(|result| vec![result]);
         }
-        if inputs.len() > 1
-            && inputs
-                .iter()
-                .all(|values| values.len() <= MAX_PARALLEL_CELLS)
-        {
-            self.workers.install(|| {
-                contexts
-                    .par_iter()
-                    .zip(inputs)
-                    .map(|(context, values)| self.query_member(context, values, rows))
-                    .collect()
-            })
-        } else {
-            // Run wide ensembles one member at a time to bound scratch
-            // space, and parallelize each member across its query rows.
+        self.workers.install(|| {
             contexts
-                .iter()
+                .par_iter()
                 .zip(inputs)
-                .map(|(context, values)| self.query(context, values, rows))
+                .map(|(context, values)| self.query_member(context, values, rows))
                 .collect()
-        }
+        })
     }
 
     fn predict(&mut self, table: &Table<'_>) -> Result<Output, String> {

@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use paddock_engine::tabular::{Operation, Tabular};
 use paddock_models::kumo::recipe::{Cell, MAX_ESTIMATORS, RawTable};
@@ -9,11 +10,13 @@ use rand::SeedableRng;
 use rand::seq::{IteratorRandom, SliceRandom};
 use rand_chacha::ChaCha8Rng;
 
+use crate::cpu::CpuKumo;
+use crate::cpu::recipe::{QUANTILES, SCORE_QUANTILES};
+
 const MAX_CONTEXT: usize = 4096;
 const MAX_QUERY: usize = 1024;
 const MAX_COLUMNS: usize = 500;
 const MAX_CELLS: usize = 131_072;
-const QUANTILES: usize = 999;
 const CONTEXT_ID: &str = "onceover";
 
 pub(crate) struct Options {
@@ -223,11 +226,41 @@ pub(crate) async fn predict(
             id: CONTEXT_ID.into(),
         })
         .await;
-    let mut scores = scored?;
+    let scores = scored?;
     released.map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    Ok(calibrate(scores, input.calibration_rows))
+}
 
+pub(crate) fn predict_cpu(
+    model: &mut CpuKumo,
+    input: Prepared,
+    options: &Options,
+) -> PyResult<Vec<Score>> {
+    let fitted = model
+        .fit_recipe(&input.context, options.num_estimators, options.seed)
+        .map_err(PyRuntimeError::new_err)?;
+    let (queries, indices) = deduplicate_rows(input.query);
+    let mut predictions = Vec::with_capacity(queries.len());
+    for batch in queries.chunks(input.batch_rows) {
+        predictions.extend(
+            model
+                .query_recipe(&fitted, batch)
+                .map_err(PyRuntimeError::new_err)?,
+        );
+    }
+    let quantiles = input.observed.iter().enumerate().map(|(position, _)| {
+        predictions[indices
+            .as_ref()
+            .map_or(position, |indices| indices[position])]
+    });
+    let mut scores = Vec::with_capacity(input.observed.len());
+    append_scores(&mut scores, &input.observed, quantiles)?;
+    Ok(calibrate(scores, input.calibration_rows))
+}
+
+fn calibrate(mut scores: Vec<Score>, calibration_rows: usize) -> Vec<Score> {
     let mut calibration = scores
-        .drain(..input.calibration_rows)
+        .drain(..calibration_rows)
         .map(|score| score.distance)
         .collect::<Vec<_>>();
     calibration.sort_by(f64::total_cmp);
@@ -241,7 +274,7 @@ pub(crate) async fn predict(
             .total_cmp(&a.distance)
             .then(a.observed.row.cmp(&b.observed.row))
     });
-    Ok(scores)
+    scores
 }
 
 async fn query(
@@ -266,24 +299,88 @@ async fn query(
                 "unexpected Kumo regression output shape",
             ));
         }
-        for (&observed, values) in batch.iter().zip(quantiles.as_chunks::<QUANTILES>().0) {
-            let [lower, median, upper] = [values[49], values[499], values[949]].map(f64::from);
-            if !(lower.is_finite() && upper.is_finite() && lower <= median && median <= upper) {
-                return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));
-            }
-            scores.push(Score {
-                observed,
-                median,
-                lower,
-                upper,
-                distance: (lower - observed.value)
-                    .max(observed.value - upper)
-                    .max(0.0),
-                tail: 1.0,
-            });
-        }
+        let selected = quantiles
+            .chunks_exact(QUANTILES)
+            .map(|values| SCORE_QUANTILES.map(|index| values[index]));
+        append_scores(&mut scores, batch, selected)?;
     }
     Ok(scores)
+}
+
+fn append_scores(
+    scores: &mut Vec<Score>,
+    batch: &[Observation],
+    quantiles: impl IntoIterator<Item = [f32; 3]>,
+) -> PyResult<()> {
+    for (&observed, values) in batch.iter().zip(quantiles) {
+        let [lower, median, upper] = values.map(f64::from);
+        if !(lower.is_finite() && upper.is_finite() && lower <= median && median <= upper) {
+            return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));
+        }
+        scores.push(Score {
+            observed,
+            median,
+            lower,
+            upper,
+            distance: (lower - observed.value)
+                .max(observed.value - upper)
+                .max(0.0),
+            tail: 1.0,
+        });
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct FeatureRow<'a>(&'a [Cell]);
+
+impl PartialEq for FeatureRow<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().zip(other.0).all(|(a, b)| match (a, b) {
+                (Cell::Number(x), Cell::Number(y)) => x.to_bits() == y.to_bits(),
+                _ => a == b,
+            })
+    }
+}
+impl Eq for FeatureRow<'_> {}
+
+impl Hash for FeatureRow<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for cell in self.0 {
+            std::mem::discriminant(cell).hash(state);
+            match cell {
+                Cell::Number(v) => v.to_bits().hash(state),
+                Cell::Text(v) => v.hash(state),
+                Cell::Boolean(v) => v.hash(state),
+                Cell::Missing => (),
+            }
+        }
+    }
+}
+
+// Query rows attend independently to the same fitted context. Repeat the
+// prediction for equal features, keeping each observation for calibration.
+fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Option<Vec<usize>>) {
+    let mut seen = HashMap::with_capacity(rows.len());
+    let indices: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let next = seen.len();
+            *seen.entry(FeatureRow(row)).or_insert(next)
+        })
+        .collect();
+    if seen.len() == rows.len() {
+        return (rows, None);
+    }
+    let mut unique = Vec::with_capacity(seen.len());
+    drop(seen);
+    for (row, &index) in rows.into_iter().zip(&indices) {
+        if index == unique.len() {
+            unique.push(row);
+        }
+    }
+    (unique, Some(indices))
 }
 
 pub(crate) fn to_frame(scores: &[Score], alpha: f64) -> PolarsResult<DataFrame> {
@@ -321,4 +418,27 @@ pub(crate) fn to_frame(scores: &[Score], alpha: f64) -> PolarsResult<DataFrame> 
             scores.iter().map(|s| s.tail <= alpha).collect::<Vec<_>>(),
         ),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deduplicate_rows;
+    use paddock_models::kumo::recipe::Cell;
+
+    #[test]
+    fn repeated_rows_reuse_only_bitwise_identical_features_in_first_seen_order() {
+        let rows = vec![
+            vec![Cell::Number(1.0), Cell::Text("a".into())],
+            vec![Cell::Number(-0.0), Cell::Missing],
+            vec![Cell::Number(1.0), Cell::Text("a".into())],
+            vec![Cell::Number(0.0), Cell::Missing],
+            vec![Cell::Number(1.0), Cell::Text("b".into())],
+        ];
+
+        let (unique, indices) = deduplicate_rows(rows);
+
+        assert_eq!(indices.unwrap(), [0, 1, 0, 2, 3]);
+        assert_eq!(unique.len(), 4);
+        assert_eq!(unique[0], [Cell::Number(1.0), Cell::Text("a".into())]);
+    }
 }

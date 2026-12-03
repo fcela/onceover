@@ -61,16 +61,25 @@ thread_local! {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn parallel_fit<T>(operation: impl FnOnce() -> T) -> T {
-    struct ResetParallelism;
+    with_parallel_gemm(true, operation)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn parallel_gemm_enabled() -> bool {
+    PARALLEL_GEMM.get()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn with_parallel_gemm<T>(enabled: bool, operation: impl FnOnce() -> T) -> T {
+    struct ResetParallelism(bool);
 
     impl Drop for ResetParallelism {
         fn drop(&mut self) {
-            PARALLEL_GEMM.set(false);
+            PARALLEL_GEMM.set(self.0);
         }
     }
 
-    PARALLEL_GEMM.set(true);
-    let _reset = ResetParallelism;
+    let _reset = ResetParallelism(PARALLEL_GEMM.replace(enabled));
     operation()
 }
 
@@ -298,9 +307,37 @@ pub(super) fn dot(left: &[f32], right: &[f32]) -> f32 {
             .sum::<f32>()
 }
 
+/// Multiply a vector by `1 + tanh(gate)`, using the tanh identity in a form
+/// that does not overflow for large finite inputs.
+pub(super) fn apply_tanh_gate(values: &mut [f32], gate: &[f32]) {
+    assert_eq!(values.len(), gate.len());
+    let (value_lanes, value_tail) = values.as_chunks_mut::<8>();
+    let (gate_lanes, gate_tail) = gate.as_chunks::<8>();
+    let one = f32x8::ONE;
+    let two = f32x8::splat(2.0);
+    for (values, &gate) in value_lanes.iter_mut().zip(gate_lanes) {
+        let gate = f32x8::from(gate);
+        // tanh(x) = sign(x) * (1 - 2 / (exp(2|x|) + 1)). Clamp
+        // the exponent argument before exp: wide's exp returns zero outside
+        // its supported range, which would otherwise make negative gates
+        // produce 1 + tanh(x) == 1 instead of the correct limiting zero.
+        let magnitude = gate.abs();
+        let exponent = (magnitude * two).min(f32x8::splat(80.0));
+        let tanh_magnitude = one - two / (exponent.exp() + one);
+        let tanh = gate
+            .cmp_le(f32x8::ZERO)
+            .blend(-tanh_magnitude, tanh_magnitude);
+        let factor = gate.is_nan().blend(gate, one + tanh);
+        *values = (f32x8::from(*values) * factor).to_array();
+    }
+    for (value, &gate) in value_tail.iter_mut().zip(gate_tail) {
+        *value *= 1.0 + gate.tanh();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Matrix, fourier, gelu, multiply};
+    use super::{Matrix, apply_tanh_gate, fourier, gelu, multiply};
 
     #[test]
     fn multiply_respects_strided_and_transposed_views() {
@@ -341,5 +378,35 @@ mod tests {
                 "GELU at {value}: {result} versus {expected}"
             );
         }
+    }
+
+    #[test]
+    fn vector_tanh_gate_matches_scalar_and_handles_extremes() {
+        let gates = [
+            -f32::MAX,
+            -20.0,
+            -3.0,
+            -0.5,
+            0.0,
+            0.5,
+            3.0,
+            20.0,
+            f32::MAX,
+            -1.25,
+            1.25,
+        ];
+        let original = [1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0, 9.0, 10.0, -11.0];
+        let mut actual = original;
+        apply_tanh_gate(&mut actual, &gates);
+        for ((actual, value), gate) in actual.into_iter().zip(original).zip(gates) {
+            let expected = value * (1.0 + gate.tanh());
+            assert!(actual.is_finite(), "nonfinite result for gate {gate}");
+            assert!(
+                (actual - expected).abs() <= 2e-6 * expected.abs().max(1.0),
+                "gate {gate}: {actual} versus {expected}"
+            );
+        }
+        assert_eq!(actual[0], 0.0);
+        assert_eq!(actual[8], 18.0);
     }
 }
