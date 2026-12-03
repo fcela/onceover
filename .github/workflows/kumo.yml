@@ -1,4 +1,4 @@
-name: Kumo Linux CPU benchmark
+name: Kumo CPU threading fix benchmark
 
 on:
   workflow_dispatch:
@@ -7,38 +7,64 @@ permissions:
   contents: read
 
 jobs:
-  linux-cpu:
-    name: Published wheel vs. NVIDIA SDM on Linux CPU / ${{ matrix.arch }}
+  cpu:
+    name: Candidate vs. released wheel and NVIDIA SDM / ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - platform: windows-x86_64
+            runner: windows-2022
+          - platform: linux-x86_64
             runner: ubuntu-24.04
-          - arch: aarch64
+          - platform: linux-aarch64
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Record CPU and install the released packages
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: addons/kumo
+      - name: Build the candidate CPU wheel
+        working-directory: addons/kumo
         run: |
-          lscpu | sed -n '1,25p'
-          python -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
-          python -m pip install --only-binary=:all: structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0"
-      - name: Compare warm scoring with the same held-out rows
-        shell: bash
+          python -m pip install maturin==1.15.0
+          python -m maturin build --release --locked --out dist --jobs 2 --interpreter python
+      - name: Install the published add-on and NVIDIA SDM
+        run: |
+          python -c 'import os, platform; print(platform.platform(), os.cpu_count(), platform.processor(), os.environ.get("PROCESSOR_IDENTIFIER"))'
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            lscpu | sed -n '1,25p'
+            python -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+          else
+            python -m pip install --only-binary=:all: torch==2.15.0
+          fi
+          python -m pip install --only-binary=:all: structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0" pytest
+      - name: Benchmark the published add-on
         run: |
           mkdir -p results
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/one-estimator.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-threads 4 | tee results/four-estimators.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/four-batched-estimators.log
-          MATMUL_NUM_THREADS=1 python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/four-batched-estimators-serial-gemm.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/released-one-estimator.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/released-four-batched-estimators.log
+      - name: Benchmark the candidate and check CPU inference
+        env:
+          ONCEOVER_KUMO_TEST_LIVE: '1'
+          ONCEOVER_KUMO_TEST_DEVICE: cpu
+        run: |
+          python -m pip install --force-reinstall --no-deps addons/kumo/dist/*.whl
+          python -m pytest -q addons/kumo/tests
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/candidate-one-estimator.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-threads 4 | tee results/candidate-four-estimators.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-four-batched-estimators.log
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: linux-${{ matrix.arch }}-cpu-benchmark
+          name: candidate-${{ matrix.platform }}-cpu-benchmark
           path: results/
