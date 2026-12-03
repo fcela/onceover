@@ -233,7 +233,7 @@ pub(super) fn rms_norm(values: &mut [f32], scale: &[f32]) {
 }
 
 pub(super) fn inv_rms(row: &[f32], epsilon: f32) -> f32 {
-    let squared = row.iter().map(|&value| value * value).sum::<f32>();
+    let squared = dot(row, row);
     (squared / row.len() as f32 + epsilon).sqrt().recip()
 }
 
@@ -256,8 +256,16 @@ pub(super) fn gelu(values: &mut [f32]) {
 }
 
 pub(super) fn softmax(row: &mut [f32], scale: f32) {
-    let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let (lanes, rest) = row.as_chunks_mut::<8>();
+    let max = lanes
+        .iter()
+        .fold(f32x8::splat(f32::NEG_INFINITY), |max, &lane| {
+            max.fast_max(f32x8::from(lane))
+        })
+        .to_array()
+        .into_iter()
+        .chain(rest.iter().copied())
+        .fold(f32::NEG_INFINITY, f32::max);
     let mut sums = f32x8::ZERO;
     for lane in lanes {
         let exponentials = ((f32x8::from(*lane) - max) * scale).exp();
