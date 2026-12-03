@@ -9,7 +9,7 @@ a local regression checkpoint. It runs inference in the Python process.
 Install onceover with the Kumo extra into your Python environment.
 
 ```sh
-python -m pip install 'onceover[kumo]'
+python -m pip install 'onceover[kumo]>=0.1.11'
 ```
 
 `onceover.KumoModel()` downloads and caches the small NVIDIA regression checkpoint
