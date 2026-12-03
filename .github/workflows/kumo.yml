@@ -60,6 +60,9 @@ jobs:
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --extra-features 1 --nvidia-threads 4 | tee results/candidate-distinct.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-four-batched-estimators.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --extra-features 40 --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-wide.log
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            ONCEOVER_BENCH_ATTENTION_KEYS=32 python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --extra-features 40 --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-wide-gemm.log
+          fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:

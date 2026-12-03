@@ -327,7 +327,7 @@ pub(super) fn apply_tanh_gate(values: &mut [f32], gate: &[f32]) {
         let tanh = gate
             .cmp_le(f32x8::ZERO)
             .blend(-tanh_magnitude, tanh_magnitude);
-        let factor = one + tanh;
+        let factor = gate.is_nan().blend(gate, one + tanh);
         *values = (f32x8::from(*values) * factor).to_array();
     }
     for (value, &gate) in value_tail.iter_mut().zip(gate_tail) {

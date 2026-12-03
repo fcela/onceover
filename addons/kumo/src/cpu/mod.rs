@@ -5,6 +5,7 @@
 
 mod layers;
 mod math;
+pub(crate) mod recipe;
 
 use std::path::Path;
 
@@ -116,7 +117,6 @@ impl CpuKumo {
                 (sum / observed.max(1) as f64) as f32
             })
             .collect();
-        let embed_start = std::time::Instant::now();
         let mut columns = Vec::with_capacity(self.config.embedding_layers);
         let mut features = self.row_embedding.encode(
             table.x,
@@ -130,7 +130,6 @@ impl CpuKumo {
                 *value += label * weight;
             }
         }
-        let layer_start = std::time::Instant::now();
         let mut layers = Vec::with_capacity(self.config.layers);
         for (i, layer) in self.context_layers.iter().enumerate() {
             let cache = layer.key_values(features.clone(), rows);
@@ -139,7 +138,6 @@ impl CpuKumo {
             }
             layers.push(cache);
         }
-        eprintln!("fit embedding {:?}, context layers {:?}", layer_start.duration_since(embed_start), layer_start.elapsed());
         Ok((
             Context {
                 rows,

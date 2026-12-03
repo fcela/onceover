@@ -10,11 +10,13 @@ use rand::SeedableRng;
 use rand::seq::{IteratorRandom, SliceRandom};
 use rand_chacha::ChaCha8Rng;
 
+use crate::cpu::CpuKumo;
+use crate::cpu::recipe::{QUANTILES, SCORE_QUANTILES};
+
 const MAX_CONTEXT: usize = 4096;
 const MAX_QUERY: usize = 1024;
 const MAX_COLUMNS: usize = 500;
 const MAX_CELLS: usize = 131_072;
-const QUANTILES: usize = 999;
 const CONTEXT_ID: &str = "onceover";
 
 pub(crate) struct Options {
@@ -207,9 +209,7 @@ pub(crate) async fn predict(
     model: &Tabular,
     input: Prepared,
     options: &Options,
-    reuse_rows: bool,
 ) -> PyResult<Vec<Score>> {
-    let timer = std::time::Instant::now();
     model
         .recipe(Operation::Fit {
             id: CONTEXT_ID.into(),
@@ -220,27 +220,51 @@ pub(crate) async fn predict(
         .await
         .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
 
-    eprintln!("native fit {:?}", timer.elapsed());
-    let timer = std::time::Instant::now();
-    let scored = query(
-        model,
-        input.query,
-        &input.observed,
-        input.batch_rows,
-        reuse_rows,
-    )
-    .await;
-    eprintln!("native queries {:?}", timer.elapsed());
+    let scored = query(model, input.query, &input.observed, input.batch_rows).await;
     let released = model
         .recipe(Operation::Release {
             id: CONTEXT_ID.into(),
         })
         .await;
-    let mut scores = scored?;
+    let scores = scored?;
     released.map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    Ok(calibrate(scores, input.calibration_rows))
+}
 
+pub(crate) fn predict_cpu(
+    model: &mut CpuKumo,
+    input: Prepared,
+    options: &Options,
+) -> PyResult<Vec<Score>> {
+    let timer = std::time::Instant::now();
+    let fitted = model
+        .fit_recipe(&input.context, options.num_estimators, options.seed)
+        .map_err(PyRuntimeError::new_err)?;
+    eprintln!("native fit {:?}", timer.elapsed());
+    let timer = std::time::Instant::now();
+    let (queries, indices) = deduplicate_rows(input.query);
+    let mut predictions = Vec::with_capacity(queries.len());
+    for batch in queries.chunks(input.batch_rows) {
+        predictions.extend(
+            model
+                .query_recipe(&fitted, batch)
+                .map_err(PyRuntimeError::new_err)?,
+        );
+    }
+    eprintln!("native queries {:?}", timer.elapsed());
+    let quantiles = input.observed.iter().enumerate().map(|(position, _)| {
+        predictions[indices
+            .as_ref()
+            .map_or(position, |indices| indices[position])]
+    });
+    let mut scores = Vec::with_capacity(input.observed.len());
+    append_scores(&mut scores, &input.observed, quantiles)?;
+    Ok(calibrate(scores, input.calibration_rows))
+}
+
+fn calibrate(mut scores: Vec<Score>, calibration_rows: usize) -> Vec<Score> {
     let mut calibration = scores
-        .drain(..input.calibration_rows)
+        .drain(..calibration_rows)
         .map(|score| score.distance)
         .collect::<Vec<_>>();
     calibration.sort_by(f64::total_cmp);
@@ -254,7 +278,7 @@ pub(crate) async fn predict(
             .total_cmp(&a.distance)
             .then(a.observed.row.cmp(&b.observed.row))
     });
-    Ok(scores)
+    scores
 }
 
 async fn query(
@@ -262,58 +286,53 @@ async fn query(
     rows: Vec<Vec<Cell>>,
     observed: &[Observation],
     batch_rows: usize,
-    reuse_rows: bool,
 ) -> PyResult<Vec<Score>> {
-    let (rows, row_indices) = if reuse_rows {
-        deduplicate_rows(rows)
-    } else {
-        let indices = (0..rows.len()).collect();
-        (rows, indices)
-    };
-    let mut predictions = Vec::with_capacity(rows.len());
+    let mut scores = Vec::with_capacity(observed.len());
     let mut rows = rows.into_iter();
-    while rows.len() > 0 {
-        let count = rows.len().min(batch_rows);
-        let batch = rows.by_ref().take(count).collect();
+    for batch in observed.chunks(batch_rows) {
         let result = model
             .recipe(Operation::Query {
                 id: CONTEXT_ID.into(),
-                query: batch,
+                query: rows.by_ref().take(batch.len()).collect(),
             })
             .await
             .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
         let quantiles = result.output.values;
-        if quantiles.len() != count * QUANTILES {
+        if quantiles.len() != batch.len() * QUANTILES {
             return Err(PyRuntimeError::new_err(
                 "unexpected Kumo regression output shape",
             ));
         }
-        for values in quantiles.as_chunks::<QUANTILES>().0 {
-            let [lower, median, upper] = [values[49], values[499], values[949]].map(f64::from);
-            if !(lower.is_finite() && upper.is_finite() && lower <= median && median <= upper) {
-                return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));
-            }
-            predictions.push((median, lower, upper));
-        }
+        let selected = quantiles
+            .chunks_exact(QUANTILES)
+            .map(|values| SCORE_QUANTILES.map(|index| values[index]));
+        append_scores(&mut scores, batch, selected)?;
     }
-    let scores = observed
-        .iter()
-        .zip(row_indices)
-        .map(|(&observed, index)| {
-            let (median, lower, upper) = predictions[index];
-            Score {
-                observed,
-                median,
-                lower,
-                upper,
-                distance: (lower - observed.value)
-                    .max(observed.value - upper)
-                    .max(0.0),
-                tail: 1.0,
-            }
-        })
-        .collect();
     Ok(scores)
+}
+
+fn append_scores(
+    scores: &mut Vec<Score>,
+    batch: &[Observation],
+    quantiles: impl IntoIterator<Item = [f32; 3]>,
+) -> PyResult<()> {
+    for (&observed, values) in batch.iter().zip(quantiles) {
+        let [lower, median, upper] = values.map(f64::from);
+        if !(lower.is_finite() && upper.is_finite() && lower <= median && median <= upper) {
+            return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));
+        }
+        scores.push(Score {
+            observed,
+            median,
+            lower,
+            upper,
+            distance: (lower - observed.value)
+                .max(observed.value - upper)
+                .max(0.0),
+            tail: 1.0,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -333,7 +352,7 @@ mod tests {
 
         let (unique, indices) = deduplicate_rows(rows);
 
-        assert_eq!(indices, [0, 1, 0, 2, 3]);
+        assert_eq!(indices.unwrap(), [0, 1, 0, 2, 3]);
         assert_eq!(unique.len(), 4);
         assert_eq!(unique[0], [Cell::Number(1.0), Cell::Text("a".into())]);
     }
@@ -369,7 +388,7 @@ impl Hash for FeatureRow<'_> {
 
 // Query rows attend independently to the same fitted context. Repeat the
 // prediction for equal features, keeping each observation for calibration.
-fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Vec<usize>) {
+fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Option<Vec<usize>>) {
     let mut seen = HashMap::with_capacity(rows.len());
     let indices: Vec<_> = rows
         .iter()
@@ -379,7 +398,7 @@ fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Vec<usize>) {
         })
         .collect();
     if seen.len() == rows.len() {
-        return (rows, indices);
+        return (rows, None);
     }
     let mut unique = Vec::with_capacity(seen.len());
     drop(seen);
@@ -388,7 +407,7 @@ fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Vec<usize>) {
             unique.push(row);
         }
     }
-    (unique, indices)
+    (unique, Some(indices))
 }
 
 pub(crate) fn to_frame(scores: &[Score], alpha: f64) -> PolarsResult<DataFrame> {

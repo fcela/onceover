@@ -91,20 +91,23 @@ fn reduce_selected(recipe: &Fitted, outputs: Vec<Vec<f32>>, query_rows: usize) -
                 .par_chunks_exact_mut(QUANTILES)
                 .with_min_len(32)
                 .map(|row| {
-                    for value in &mut *row {
-                        *value = (f64::from(*value) * member.target_sign * recipe.target_scale
-                            + recipe.target_mean) as f32;
-                    }
-                    // The three order statistics match Paddock's fully
-                    // sorted row at these indices.
+                    // The affine inverse target transform is monotone.
+                    // Pick the three order statistics before transforming
+                    // them, reversing their order for negative target signs.
                     let (low, median, high) = row.select_nth_unstable_by(middle, f32::total_cmp);
-                    [
-                        *low.select_nth_unstable_by(lower, f32::total_cmp).1,
-                        *median,
-                        *high
-                            .select_nth_unstable_by(upper - middle - 1, f32::total_cmp)
-                            .1,
-                    ]
+                    let lower = *low.select_nth_unstable_by(lower, f32::total_cmp).1;
+                    let upper = *high
+                        .select_nth_unstable_by(upper - middle - 1, f32::total_cmp)
+                        .1;
+                    let ordered = if member.target_sign < 0.0 {
+                        [upper, *median, lower]
+                    } else {
+                        [lower, *median, upper]
+                    };
+                    ordered.map(|value| {
+                        (f64::from(value) * member.target_sign * recipe.target_scale
+                            + recipe.target_mean) as f32
+                    })
                 })
                 .collect()
         })
