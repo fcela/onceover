@@ -14,7 +14,7 @@ use paddock_models::safetensors::ShardedSafetensors;
 use rayon::prelude::*;
 
 use layers::{Block, KeyValues, Linear, Scaling, Weights, take};
-use math::{Matrix, gelu, multiply, rms_norm};
+use math::{Matrix, fourier, gelu, multiply, rms_norm};
 
 const READOUT_TOKENS: usize = 4;
 // Limit concurrent scratch space on wide tables and large context sets.
@@ -229,15 +229,20 @@ impl TabularBackend for CpuKumo {
     }
 
     fn fit(&mut self, table: &Table<'_>) -> Result<(Context, Output), String> {
-        self.fit_member(table)
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.workers
+                .install(|| math::parallel_fit(|| self.fit_member(table)))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.fit_member(table)
+        }
     }
 
     fn query(&mut self, context: &Context, values: &[f32], rows: usize) -> Result<Output, String> {
         Self::check_query(context, values, rows)?;
-        if rows < 256
-            || values.len() > MAX_PARALLEL_CELLS
-            || self.workers.current_num_threads() == 1
-        {
+        if (rows < 256 && values.len() < 4_096) || self.workers.current_num_threads() == 1 {
             return self.predict_query(context, values, rows).map(output);
         }
         // Query rows attend only to their own row tokens and the fitted
@@ -268,7 +273,7 @@ impl TabularBackend for CpuKumo {
         } else {
             inputs
                 .iter()
-                .map(|table| self.fit_member(table))
+                .map(|table| self.fit(table))
                 .collect::<Result<_, _>>()?
         };
         Ok(pairs.into_iter().unzip())
@@ -299,10 +304,12 @@ impl TabularBackend for CpuKumo {
                     .collect()
             })
         } else {
+            // Run wide ensembles one member at a time to bound scratch
+            // space, and parallelize each member across its query rows.
             contexts
                 .iter()
                 .zip(inputs)
-                .map(|(context, values)| self.query_member(context, values, rows))
+                .map(|(context, values)| self.query(context, values, rows))
                 .collect()
         }
     }
@@ -517,9 +524,7 @@ impl RowEmbedding {
                         [group * FREQUENCIES..(group + 1) * FREQUENCIES];
                     let (sines, cosines) =
                         dest[group * FOURIER..(group + 1) * FOURIER].split_at_mut(FREQUENCIES);
-                    for ((sin, cos), &frequency) in sines.iter_mut().zip(cosines).zip(frequency) {
-                        (*sin, *cos) = (x * frequency).sin_cos();
-                    }
+                    fourier(x, frequency, sines, cosines);
                 }
             }
             let mut column = multiply(
