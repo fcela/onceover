@@ -16,7 +16,8 @@ jobs:
   wheels:
     name: Kumo wheel / ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # A cold Windows runner can spend 55 minutes compiling the CUDA pack.
+    timeout-minutes: ${{ endsWith(matrix.target, '-windows-msvc') && 90 || 60 }}
     defaults:
       run:
         shell: bash
