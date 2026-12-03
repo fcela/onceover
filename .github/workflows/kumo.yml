@@ -1,4 +1,4 @@
-name: Kumo CPU threading fix benchmark
+name: Kumo CPU kernel and scheduling benchmark
 
 on:
   workflow_dispatch:
@@ -63,6 +63,7 @@ jobs:
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/candidate-one-estimator.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-threads 4 | tee results/candidate-four-estimators.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-four-batched-estimators.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --extra-features 40 --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-wide.log
       - uses: actions/upload-artifact@v6
         if: always()
         with:
