@@ -53,8 +53,7 @@ impl Linear {
 }
 
 pub(super) struct KeyValues {
-    keys: Vec<f32>,
-    values: Vec<f32>,
+    projected: Vec<f32>,
     length: usize,
 }
 
@@ -122,18 +121,14 @@ impl Block {
     pub(super) fn key_values(&self, mut input: Vec<f32>, length: usize) -> KeyValues {
         rms_norm(&mut input, &self.key_value_norm);
         let d = self.width;
-        let mut keys = self.qkv.project(&input, d..2 * d);
+        let mut projected = self.qkv.project(&input, d..3 * d);
         self.transform_heads(
-            &mut keys,
+            &mut projected,
             length,
+            2 * d,
             self.gate.as_ref().map(|gate| gate.key_freq.as_slice()),
         );
-        let values = self.qkv.project(&input, 2 * d..3 * d);
-        KeyValues {
-            keys,
-            values,
-            length,
-        }
+        KeyValues { projected, length }
     }
 
     pub(super) fn apply(&self, mut input: Vec<f32>, length: usize, cache: &KeyValues) -> Vec<f32> {
@@ -143,6 +138,7 @@ impl Block {
         self.transform_heads(
             &mut queries,
             length,
+            self.width,
             self.gate.as_ref().map(|gate| gate.query_freq.as_slice()),
         );
         if let Some(scales) = &self.scales {
@@ -175,7 +171,13 @@ impl Block {
         input
     }
 
-    fn transform_heads(&self, values: &mut [f32], length: usize, frequencies: Option<&[f32]>) {
+    fn transform_heads(
+        &self,
+        values: &mut [f32],
+        length: usize,
+        row_stride: usize,
+        frequencies: Option<&[f32]>,
+    ) {
         let head_width = self.width / self.heads;
         let rotations = frequencies.map(|frequency| {
             (0..length)
@@ -186,7 +188,10 @@ impl Block {
                 })
                 .collect::<Vec<_>>()
         });
-        for (i, head) in values.chunks_exact_mut(head_width).enumerate() {
+        let heads = values
+            .chunks_exact_mut(row_stride)
+            .flat_map(|row| row[..self.width].chunks_exact_mut(head_width));
+        for (i, head) in heads.enumerate() {
             if let Some(rotations) = &rotations {
                 let half = head_width / 2;
                 let position = (i / self.heads) % length;
@@ -212,33 +217,47 @@ impl Block {
         let head_width = d / self.heads;
         let scale = (head_width as f32).sqrt().recip();
         let mut output = vec![0.0; queries.len()];
+        let cache_stride = 2 * d;
         let groups = queries
             .chunks_exact(length * d)
-            .zip(cache.keys.chunks_exact(cache.length * d))
-            .zip(cache.values.chunks_exact(cache.length * d))
+            .zip(cache.projected.chunks_exact(cache.length * cache_stride))
             .zip(output.chunks_exact_mut(length * d));
-        for (((query, key), value), output) in groups {
+        for ((query, key_values), output) in groups {
             for offset in (0..d).step_by(head_width) {
-                if cache.length <= 16 {
+                const SMALL_ATTENTION_KEYS: usize = 64;
+                if cache.length <= SMALL_ATTENTION_KEYS {
                     let range = offset..offset + head_width;
-                    let mut scores = [0.0; 16];
+                    let value_range = d + offset..d + offset + head_width;
+                    let rows = key_values.chunks_exact(cache_stride);
+                    let mut scores = [0.0; SMALL_ATTENTION_KEYS];
                     let scores = &mut scores[..cache.length];
                     for (input, output) in query.chunks_exact(d).zip(output.chunks_exact_mut(d)) {
-                        for (score, row) in scores.iter_mut().zip(key.chunks_exact(d)) {
+                        for (score, row) in scores.iter_mut().zip(rows.clone()) {
                             *score = dot(&input[range.clone()], &row[range.clone()]);
                         }
                         softmax(scores, scale);
                         let head = &mut output[range.clone()];
-                        for (&weight, row) in scores.iter().zip(value.chunks_exact(d)) {
-                            for (cell, &feature) in head.iter_mut().zip(&row[range.clone()]) {
+                        for (&weight, row) in scores.iter().zip(rows.clone()) {
+                            for (cell, &feature) in head.iter_mut().zip(&row[value_range.clone()]) {
                                 *cell += weight * feature;
                             }
                         }
                     }
                     continue;
                 }
-                let keys = Matrix::strided(&key[offset..], cache.length, head_width, d).transpose();
-                let values = Matrix::strided(&value[offset..], cache.length, head_width, d);
+                let keys = Matrix::strided(
+                    &key_values[offset..],
+                    cache.length,
+                    head_width,
+                    cache_stride,
+                )
+                .transpose();
+                let values = Matrix::strided(
+                    &key_values[d + offset..],
+                    cache.length,
+                    head_width,
+                    cache_stride,
+                );
                 for start in (0..length).step_by(QUERY_TILE) {
                     let rows = QUERY_TILE.min(length - start);
                     let query = Matrix::strided(&query[start * d + offset..], rows, head_width, d);
