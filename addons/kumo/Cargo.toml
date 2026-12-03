@@ -30,7 +30,9 @@ tokio = { version = "1", features = ["rt"] }
 wide = "0.7.33"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-matrixmultiply = { version = "0.3.11", features = ["threading"] }
+# The CPU backend parallelizes estimators and query batches in its Rayon pool.
+# Keep GEMM single-threaded to avoid oversubscribing that pool.
+matrixmultiply = "0.3.11"
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 paddock-metal = { git = "https://github.com/truespar/paddock.git", rev = "a10f501b67a91f576a696deb96cdc02094f66438" }
