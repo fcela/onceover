@@ -181,3 +181,31 @@ Docker container on the M4. The container had networking disabled during
 inference and used a copy of the original `regressor.pt`. A subsequent
 `KumoModel()` call loaded the prepared cache and selected the CPU backend.
 The timing table uses the direct macOS ARM64 runs.
+
+## Released wheel on Windows and Linux
+
+GitHub-hosted runners tested the published `onceover-kumo` 0.1.0 wheel
+with the same 2,048-row fixture and held-out split. Each runner exposed
+four logical processors. NVIDIA SDM 0.3.0 used CPU PyTorch 2.15.0 with
+four threads. Times are medians of three warm scans, in seconds. Both
+scanners found the same nine planted anomalies and no other flags.
+
+| Runner CPU | Estimators | Native 0.1.0 | NVIDIA SDM |
+| --- | ---: | ---: | ---: |
+| Windows x86-64, AMD EPYC 7763 | 1 | 1.55 | 1.44 |
+| Windows x86-64, AMD EPYC 7763 | 4, batched | 5.53 | 6.07 |
+| Linux x86-64, AMD EPYC 9V45 | 1 | 0.75 | 0.99 |
+| Linux x86-64, AMD EPYC 9V45 | 4, batched | 2.63 | 3.57 |
+| Linux ARM64, Neoverse-N2 | 1 | 1.61 | 1.13 |
+| Linux ARM64, Neoverse-N2 | 4, batched | 5.92 | 3.68 |
+
+With `MATMUL_NUM_THREADS=1` as a diagnostic, native four-estimator times
+fell to 4.51 seconds on Windows, 2.14 seconds on Linux x86-64, and 3.66
+seconds on Linux ARM64. This setting turns off the matrix multiplication
+library's internal threading while the Rust model's Rayon workers stay
+active. The benchmark checks warm inference on this fixture. The first
+model load includes downloading and preparing weights when the cache is
+empty.
+
+[Windows run](https://github.com/fcela/onceover/actions/runs/47027552138) ·
+[Linux run](https://github.com/fcela/onceover/actions/runs/47027708179)
