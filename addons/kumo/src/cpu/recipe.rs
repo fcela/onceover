@@ -75,6 +75,23 @@ impl CpuKumo {
         {
             return Err("unexpected Kumo regression output shape".into());
         }
+        // Paddock also checks the unselected tails for overflow after
+        // the inverse target transform and ensemble trimming.
+        let safe_abs = ((f64::from(f32::MAX) - fitted.recipe.target_mean.abs())
+            / fitted.recipe.target_scale) as f32;
+        if outputs
+            .iter()
+            .any(|output| output.iter().any(|v| v.abs() >= safe_abs))
+        {
+            return fitted
+                .recipe
+                .reduce(&outputs, &Task::Regression, query.len())
+                .map(|full| {
+                    full.chunks_exact(QUANTILES)
+                        .map(|row| SCORE_QUANTILES.map(|index| row[index]))
+                        .collect()
+                });
+        }
         Ok(self
             .workers
             .install(|| reduce_selected(&fitted.recipe, outputs, query.len())))

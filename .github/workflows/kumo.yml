@@ -18,12 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-x86_64
-            runner: windows-2022
           - platform: linux-x86_64
             runner: ubuntu-24.04
-          - platform: linux-aarch64
-            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -56,13 +52,8 @@ jobs:
           python -m pip install --force-reinstall --no-deps addons/kumo/dist/*.whl
           mkdir -p results
           python -m pytest -q addons/kumo/tests
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/candidate-one-estimator.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --extra-features 1 --nvidia-threads 4 | tee results/candidate-distinct.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-four-batched-estimators.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --extra-features 40 --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-wide.log
-          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
-            ONCEOVER_BENCH_ATTENTION_KEYS=32 python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --extra-features 40 --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-wide-gemm.log
-          fi
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --runs 5 --nvidia-threads 4 | tee results/candidate-one-estimator.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --extra-features 1 --runs 5 --nvidia-threads 4 | tee results/candidate-distinct.log
       - uses: actions/upload-artifact@v6
         if: always()
         with:

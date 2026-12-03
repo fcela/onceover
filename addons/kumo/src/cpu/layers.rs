@@ -272,14 +272,17 @@ impl Block {
         cache_length: usize,
     ) -> Vec<f32> {
         const QUERY_TILE: usize = 128;
+        // On Linux ARM64, GEMM overtakes direct attention sooner on wide
+        // rows. The narrower groups still benefit from the direct kernel.
+        const DIRECT_ATTENTION_LIMIT: usize =
+            if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+                32
+            } else {
+                64
+            };
         let d = self.width;
         let head_width = d / self.heads;
         let scale = (head_width as f32).sqrt().recip();
-        static DIRECT_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let direct_limit = *DIRECT_LIMIT.get_or_init(|| {
-            std::env::var("ONCEOVER_BENCH_ATTENTION_KEYS").ok()
-                .and_then(|value| value.parse().ok()).unwrap_or(64).min(64)
-        });
         let mut output = vec![0.0; queries.len()];
         let cache_stride = 2 * d;
         let groups = queries
@@ -289,7 +292,7 @@ impl Block {
         for ((query, key_values), output) in groups {
             for offset in (0..d).step_by(head_width) {
                 const SMALL_ATTENTION_KEYS: usize = 64;
-                if cache_length <= direct_limit {
+                if cache_length <= DIRECT_ATTENTION_LIMIT {
                     let range = offset..offset + head_width;
                     let value_range = d + offset..d + offset + head_width;
                     let rows = key_values.chunks_exact(cache_stride);

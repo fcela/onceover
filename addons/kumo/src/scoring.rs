@@ -236,12 +236,9 @@ pub(crate) fn predict_cpu(
     input: Prepared,
     options: &Options,
 ) -> PyResult<Vec<Score>> {
-    let timer = std::time::Instant::now();
     let fitted = model
         .fit_recipe(&input.context, options.num_estimators, options.seed)
         .map_err(PyRuntimeError::new_err)?;
-    eprintln!("native fit {:?}", timer.elapsed());
-    let timer = std::time::Instant::now();
     let (queries, indices) = deduplicate_rows(input.query);
     let mut predictions = Vec::with_capacity(queries.len());
     for batch in queries.chunks(input.batch_rows) {
@@ -251,7 +248,6 @@ pub(crate) fn predict_cpu(
                 .map_err(PyRuntimeError::new_err)?,
         );
     }
-    eprintln!("native queries {:?}", timer.elapsed());
     let quantiles = input.observed.iter().enumerate().map(|(position, _)| {
         predictions[indices
             .as_ref()
@@ -333,29 +329,6 @@ fn append_scores(
         });
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::deduplicate_rows;
-    use paddock_models::kumo::recipe::Cell;
-
-    #[test]
-    fn repeated_rows_reuse_only_bitwise_identical_features_in_first_seen_order() {
-        let rows = vec![
-            vec![Cell::Number(1.0), Cell::Text("a".into())],
-            vec![Cell::Number(-0.0), Cell::Missing],
-            vec![Cell::Number(1.0), Cell::Text("a".into())],
-            vec![Cell::Number(0.0), Cell::Missing],
-            vec![Cell::Number(1.0), Cell::Text("b".into())],
-        ];
-
-        let (unique, indices) = deduplicate_rows(rows);
-
-        assert_eq!(indices.unwrap(), [0, 1, 0, 2, 3]);
-        assert_eq!(unique.len(), 4);
-        assert_eq!(unique[0], [Cell::Number(1.0), Cell::Text("a".into())]);
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -445,4 +418,27 @@ pub(crate) fn to_frame(scores: &[Score], alpha: f64) -> PolarsResult<DataFrame> 
             scores.iter().map(|s| s.tail <= alpha).collect::<Vec<_>>(),
         ),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deduplicate_rows;
+    use paddock_models::kumo::recipe::Cell;
+
+    #[test]
+    fn repeated_rows_reuse_only_bitwise_identical_features_in_first_seen_order() {
+        let rows = vec![
+            vec![Cell::Number(1.0), Cell::Text("a".into())],
+            vec![Cell::Number(-0.0), Cell::Missing],
+            vec![Cell::Number(1.0), Cell::Text("a".into())],
+            vec![Cell::Number(0.0), Cell::Missing],
+            vec![Cell::Number(1.0), Cell::Text("b".into())],
+        ];
+
+        let (unique, indices) = deduplicate_rows(rows);
+
+        assert_eq!(indices.unwrap(), [0, 1, 0, 2, 3]);
+        assert_eq!(unique.len(), 4);
+        assert_eq!(unique[0], [Cell::Number(1.0), Cell::Text("a".into())]);
+    }
 }
