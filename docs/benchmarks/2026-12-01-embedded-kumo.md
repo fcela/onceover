@@ -248,3 +248,55 @@ input shape. [Hosted benchmarks](https://github.com/fcela/onceover/actions/runs/
 
 To run the 43-feature fixture, add `--extra-features 40` to the
 comparison command with `--nvidia-batch 0 --nvidia-threads 4`.
+
+## Fit parallelism and repeated query rows
+
+The held-out invoice split has 1,536 query rows, including calibration,
+and 180 distinct combinations of product, quantity, and discount. The
+CPU scorer reuses predictions for bitwise identical feature rows in
+the same fitted context. Each observation still contributes its own
+target and calibration distance. Adding one seeded Gaussian feature
+gives an all-distinct control. Adding 40 produces the wide fixture.
+
+On the Xeon 6975P-C runner, the first candidate spent about 0.33 s in
+the one-estimator fit on the all-distinct control. SDM spent about
+0.19 s. Both spent about 0.50 s querying. Splitting independent
+attention groups and context rows across the same worker pool reduced
+the Rust fit to about 0.21 s. On the 43-feature ARM64 fixture,
+assigning bounded query tiles to each estimator reduced query time
+from about 7.50 s to 6.90 s.
+[Phase measurements](https://github.com/fcela/onceover/actions/runs/47123513550) ·
+[Parallel fit and query tiles](https://github.com/fcela/onceover/actions/runs/47188970934)
+
+The revised CPU reducer selects the three order statistics used in the
+report and applies the same inverse transform and trimmed ensemble
+mean. It falls back to Paddock's full reduction if inverse scaling
+could overflow an unselected quantile. On ARM64, using GEMM for
+attention groups above 32 keys reduced the 43-feature median from
+9.66 s to 9.34 s. SDM took about 9.52 s in both comparisons.
+[Quantile and attention measurements](https://github.com/fcela/onceover/actions/runs/47190704422)
+
+Median warm fit, query, and calibration times from the follow-up are
+shown below in seconds. The hosts exposed four logical processors and
+SDM used four threads. Each median uses three repetitions after one
+warmup. The ARM64 row uses the lower attention cutoff. Both scorers
+flagged all nine planted anomalies in the scoring split and zero
+other rows. [Matched verification](https://github.com/fcela/onceover/actions/runs/47190704422)
+
+| CPU | 3 features, 1 estimator (Rust / SDM) | 4 distinct features, 1 estimator | 3 features, 4 estimators | 43 distinct features, 4 estimators |
+| --- | ---: | ---: | ---: | ---: |
+| Windows x86-64 AMD | 0.523 / 1.216 | 1.070 / 1.282 | 1.296 / 5.292 | 11.546 / 17.918 |
+| Linux x86-64 AMD EPYC 9V74 | 0.507 / 1.144 | 1.029 / 1.289 | 1.259 / 4.597 | 11.591 / 19.826 |
+| Linux ARM64 Neoverse-N2 | 0.547 / 0.996 | 0.894 / 1.046 | 1.207 / 3.736 | 9.336 / 9.518 |
+
+A five-repeat check of the production sources on the AMD EPYC 9V74
+measured 0.504 s versus 1.126 s on the three-feature fixture and
+1.016 s versus 1.259 s on the all-distinct four-feature fixture.
+[Production-source AMD check](https://github.com/fcela/onceover/actions/runs/47192620781)
+
+A separate five-repeat run on Intel Xeon Platinum 8370C verified the
+production sources with one estimator. The three-feature median was
+0.437 s versus 0.944 s. On the all-distinct four-feature control it was
+0.971 s versus 0.991 s. Both scanners again flagged nine planted rows
+and zero extra rows. The earlier 6975P-C measurements used a prior build.
+[Production-source Intel check](https://github.com/fcela/onceover/actions/runs/47193826773)
