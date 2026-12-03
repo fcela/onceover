@@ -121,3 +121,33 @@ def test_scores_held_out_rows_and_preserves_source_positions():
     assert first["score"].is_sorted(descending=True)
     assert (first["predicted_q05"] <= first["predicted_median"]).all()
     assert (first["predicted_median"] <= first["predicted_q95"]).all()
+
+
+def test_predicts_query_rows_in_order_from_a_context():
+    checkpoint = os.environ.get("ONCEOVER_KUMO_MODEL")
+    if checkpoint is None and os.environ.get("ONCEOVER_KUMO_TEST_LIVE") != "1":
+        pytest.skip("set ONCEOVER_KUMO_TEST_LIVE=1 on a supported GPU host")
+    device = os.environ.get("ONCEOVER_KUMO_TEST_DEVICE", "auto")
+    model = KumoModel(checkpoint, device=device, kernel_pack=os.environ.get("ONCEOVER_KUMO_KERNEL_PACK"))
+    n_rows = 300
+    x = [float(i % 41) for i in range(n_rows)]
+    context = pl.DataFrame({
+        "x": x,
+        "cat": [str(i % 2) for i in range(n_rows)],
+        "y": [3.0 * value + 20.0 * (i % 2) for i, value in enumerate(x)],
+    }).with_columns(pl.col("cat").cast(pl.Categorical))
+    context = context.with_columns(pl.when(pl.int_range(pl.len()) == 7).then(None).otherwise(pl.col("y")).alias("y"))
+    # A query frame may carry other columns and a label column as plain strings.
+    query = pl.DataFrame({"cat": ["1", "0", "1"], "x": [5.0, 30.0, 12.0], "other": [1, 2, 3]})
+    options = {"target": "y", "features": ["x", "cat"], "num_estimators": 1}
+
+    with pytest.raises(ValueError, match="not one of"):
+        model.predict(context, query, **options, quantiles=[0.0505])
+    result = model.predict(context, query, **options, quantiles=[0.05, 0.5, 0.95])
+    assert result.columns == ["mean", "q0.05", "q0.5", "q0.95"]
+    assert result.height == 3
+    assert (result["q0.05"] <= result["q0.5"]).all() and (result["q0.5"] <= result["q0.95"]).all()
+    expected = [3.0 * 5 + 20, 3.0 * 30, 3.0 * 12 + 20]
+    for predicted, truth in zip(result["mean"], expected):
+        assert abs(predicted - truth) < 10
+    assert_frame_equal(result, model.predict(context, query, **options, quantiles=[0.05, 0.5, 0.95]))
