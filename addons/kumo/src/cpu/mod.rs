@@ -5,6 +5,7 @@
 
 mod layers;
 mod math;
+pub(crate) mod recipe;
 
 use std::path::Path;
 
@@ -14,10 +15,11 @@ use paddock_models::safetensors::ShardedSafetensors;
 use rayon::prelude::*;
 
 use layers::{Block, KeyValues, Linear, Scaling, Weights, take};
-use math::{Matrix, gelu, multiply, rms_norm};
+use math::{Matrix, fourier, gelu, multiply, rms_norm};
 
 const READOUT_TOKENS: usize = 4;
 // Limit concurrent scratch space on wide tables and large context sets.
+const QUERY_TILE_CELLS: usize = 4_096;
 const MAX_PARALLEL_CELLS: usize = 32_768;
 
 pub(crate) struct CpuKumo {
@@ -169,7 +171,18 @@ impl CpuKumo {
         rows: usize,
     ) -> Result<Output, String> {
         Self::check_query(context, values, rows)?;
-        self.predict_query(context, values, rows).map(output)
+        if values.len() <= QUERY_TILE_CELLS {
+            return self.predict_query(context, values, rows).map(output);
+        }
+        // Each row attends to the fitted context independently. Bound the
+        // row embedding scratch per estimator on wide tables.
+        let columns = context.categorical.len();
+        let tile = (QUERY_TILE_CELLS / columns).max(1) * columns;
+        let mut result = Vec::new();
+        for chunk in values.chunks(tile) {
+            result.extend(self.predict_query(context, chunk, chunk.len() / columns)?);
+        }
+        Ok(output(result))
     }
 
     fn predict_query(
@@ -229,21 +242,29 @@ impl TabularBackend for CpuKumo {
     }
 
     fn fit(&mut self, table: &Table<'_>) -> Result<(Context, Output), String> {
-        self.fit_member(table)
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.workers
+                .install(|| math::parallel_fit(|| self.fit_member(table)))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.fit_member(table)
+        }
     }
 
     fn query(&mut self, context: &Context, values: &[f32], rows: usize) -> Result<Output, String> {
         Self::check_query(context, values, rows)?;
-        if rows < 256
-            || values.len() > MAX_PARALLEL_CELLS
-            || self.workers.current_num_threads() == 1
-        {
+        if (rows < 256 && values.len() < 4_096) || self.workers.current_num_threads() == 1 {
             return self.predict_query(context, values, rows).map(output);
         }
         // Query rows attend only to their own row tokens and the fitted
         // context. Splitting the batch leaves that context and row order intact.
         let columns = context.categorical.len();
-        let cells = rows.div_ceil(self.workers.current_num_threads()) * columns;
+        let tile_rows = rows
+            .div_ceil(self.workers.current_num_threads())
+            .min((QUERY_TILE_CELLS / columns).max(1));
+        let cells = tile_rows * columns;
         let batches: Vec<_> = self.workers.install(|| {
             values
                 .par_chunks(cells)
@@ -268,7 +289,7 @@ impl TabularBackend for CpuKumo {
         } else {
             inputs
                 .iter()
-                .map(|table| self.fit_member(table))
+                .map(|table| self.fit(table))
                 .collect::<Result<_, _>>()?
         };
         Ok(pairs.into_iter().unzip())
@@ -286,25 +307,13 @@ impl TabularBackend for CpuKumo {
         if let ([context], [values]) = (contexts, inputs) {
             return self.query(context, values, rows).map(|result| vec![result]);
         }
-        if inputs.len() > 1
-            && inputs
-                .iter()
-                .all(|values| values.len() <= MAX_PARALLEL_CELLS)
-        {
-            self.workers.install(|| {
-                contexts
-                    .par_iter()
-                    .zip(inputs)
-                    .map(|(context, values)| self.query_member(context, values, rows))
-                    .collect()
-            })
-        } else {
+        self.workers.install(|| {
             contexts
-                .iter()
+                .par_iter()
                 .zip(inputs)
                 .map(|(context, values)| self.query_member(context, values, rows))
                 .collect()
-        }
+        })
     }
 
     fn predict(&mut self, table: &Table<'_>) -> Result<Output, String> {
@@ -502,10 +511,10 @@ impl RowEmbedding {
                         .sum::<f32>(),
                 );
             }
-            let mut fourier = vec![0.0; rows * GROUP * FOURIER];
+            let mut fourier_values = vec![0.0; rows * GROUP * FOURIER];
             for (row, dest) in values
                 .chunks_exact(cols)
-                .zip(fourier.as_chunks_mut::<{ GROUP * FOURIER }>().0)
+                .zip(fourier_values.as_chunks_mut::<{ GROUP * FOURIER }>().0)
             {
                 for (group, &source) in source_columns.iter().enumerate() {
                     let x = if row[source].is_nan() {
@@ -517,13 +526,11 @@ impl RowEmbedding {
                         [group * FREQUENCIES..(group + 1) * FREQUENCIES];
                     let (sines, cosines) =
                         dest[group * FOURIER..(group + 1) * FOURIER].split_at_mut(FREQUENCIES);
-                    for ((sin, cos), &frequency) in sines.iter_mut().zip(cosines).zip(frequency) {
-                        (*sin, *cos) = (x * frequency).sin_cos();
-                    }
+                    fourier(x, frequency, sines, cosines);
                 }
             }
             let mut column = multiply(
-                Matrix::packed(&fourier, GROUP * FOURIER),
+                Matrix::packed(&fourier_values, GROUP * FOURIER),
                 Matrix::packed(&weights, GROUP * FOURIER).transpose(),
             );
             for (i, (row, cells)) in values

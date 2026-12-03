@@ -1,6 +1,6 @@
 //! Float32 matrix operations for the Kumo CPU forward pass.
 
-use wide::{CmpLt, f32x8};
+use wide::{CmpLe, CmpLt, f32x8};
 
 #[derive(Clone, Copy)]
 pub(super) struct Matrix<'a> {
@@ -55,23 +55,102 @@ pub(super) fn multiply(left: Matrix<'_>, right: Matrix<'_>) -> Vec<f32> {
 }
 
 #[cfg(not(target_os = "macos"))]
+thread_local! {
+    static PARALLEL_GEMM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn parallel_fit<T>(operation: impl FnOnce() -> T) -> T {
+    with_parallel_gemm(true, operation)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn parallel_gemm_enabled() -> bool {
+    PARALLEL_GEMM.get()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn with_parallel_gemm<T>(enabled: bool, operation: impl FnOnce() -> T) -> T {
+    struct ResetParallelism(bool);
+
+    impl Drop for ResetParallelism {
+        fn drop(&mut self) {
+            PARALLEL_GEMM.set(self.0);
+        }
+    }
+
+    let _reset = ResetParallelism(PARALLEL_GEMM.replace(enabled));
+    operation()
+}
+
+#[cfg(not(target_os = "macos"))]
 unsafe fn sgemm(left: Matrix<'_>, right: Matrix<'_>, output: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        // Some x86 hosts expose FMA or AVX-512F without the full platform
+        // feature level the GEMM kernels expect.
+        static USE_GEMM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let use_gemm = USE_GEMM.get_or_init(|| {
+            if std::is_x86_feature_detected!("avx512f") {
+                gemm_common::simd::V4::try_new().is_some()
+            } else if std::is_x86_feature_detected!("fma") {
+                gemm_common::simd::V3::try_new().is_some()
+            } else {
+                false
+            }
+        });
+        if !use_gemm {
+            unsafe {
+                matrixmultiply::sgemm(
+                    left.rows,
+                    left.columns,
+                    right.columns,
+                    1.0,
+                    left.values.as_ptr(),
+                    left.row_stride as isize,
+                    left.column_stride as isize,
+                    right.values.as_ptr(),
+                    right.row_stride as isize,
+                    right.column_stride as isize,
+                    0.0,
+                    output.as_mut_ptr(),
+                    right.columns as isize,
+                    1,
+                );
+            }
+            return;
+        }
+    }
+
+    let parallelism = if PARALLEL_GEMM.get() {
+        // The caller installs the fit on the model's existing Rayon pool.
+        gemm_common::Parallelism::Rayon(0)
+    } else {
+        gemm_common::Parallelism::None
+    };
+    // Write the product as (Bᵀ Aᵀ)ᵀ so GEMM sees a column-major output
+    // without having to transpose either operand or copy the destination.
     unsafe {
-        matrixmultiply::sgemm(
+        gemm_f32::gemm::f32::get_gemm_fn()(
+            right.columns,
             left.rows,
             left.columns,
-            right.columns,
-            1.0,
-            left.values.as_ptr(),
-            left.row_stride as isize,
-            left.column_stride as isize,
-            right.values.as_ptr(),
-            right.row_stride as isize,
-            right.column_stride as isize,
-            0.0,
             output.as_mut_ptr(),
             right.columns as isize,
             1,
+            false,
+            right.values.as_ptr(),
+            right.row_stride as isize,
+            right.column_stride as isize,
+            left.values.as_ptr(),
+            left.row_stride as isize,
+            left.column_stride as isize,
+            0.0,
+            1.0,
+            false,
+            false,
+            false,
+            parallelism,
         );
     }
 }
@@ -131,6 +210,28 @@ unsafe fn sgemm(left: Matrix<'_>, right: Matrix<'_>, output: &mut [f32]) {
     }
 }
 
+pub(super) fn fourier(value: f32, frequencies: &[f32], sines: &mut [f32], cosines: &mut [f32]) {
+    let value = f32x8::splat(value);
+    for ((&frequency, sines), cosines) in frequencies
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(sines.as_chunks_mut::<8>().0)
+        .zip(cosines.as_chunks_mut::<8>().0)
+    {
+        let angles = value * f32x8::from(frequency);
+        if angles.abs().cmp_le(f32x8::splat(256.0)).all() {
+            let (sin, cos) = angles.sin_cos();
+            *sines = sin.to_array();
+            *cosines = cos.to_array();
+        } else {
+            for ((sine, cosine), angle) in sines.iter_mut().zip(cosines).zip(angles.to_array()) {
+                (*sine, *cosine) = angle.sin_cos();
+            }
+        }
+    }
+}
+
 pub(super) fn rms_norm(values: &mut [f32], scale: &[f32]) {
     for row in values.chunks_exact_mut(scale.len()) {
         let norm = inv_rms(row, f32::EPSILON);
@@ -141,7 +242,7 @@ pub(super) fn rms_norm(values: &mut [f32], scale: &[f32]) {
 }
 
 pub(super) fn inv_rms(row: &[f32], epsilon: f32) -> f32 {
-    let squared = row.iter().map(|&value| value * value).sum::<f32>();
+    let squared = dot(row, row);
     (squared / row.len() as f32 + epsilon).sqrt().recip()
 }
 
@@ -164,8 +265,16 @@ pub(super) fn gelu(values: &mut [f32]) {
 }
 
 pub(super) fn softmax(row: &mut [f32], scale: f32) {
-    let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let (lanes, rest) = row.as_chunks_mut::<8>();
+    let max = lanes
+        .iter()
+        .fold(f32x8::splat(f32::NEG_INFINITY), |max, &lane| {
+            max.fast_max(f32x8::from(lane))
+        })
+        .to_array()
+        .into_iter()
+        .chain(rest.iter().copied())
+        .fold(f32::NEG_INFINITY, f32::max);
     let mut sums = f32x8::ZERO;
     for lane in lanes {
         let exponentials = ((f32x8::from(*lane) - max) * scale).exp();
@@ -198,9 +307,63 @@ pub(super) fn dot(left: &[f32], right: &[f32]) -> f32 {
             .sum::<f32>()
 }
 
+/// Multiply a vector by `1 + tanh(gate)`, using the tanh identity in a form
+/// that does not overflow for large finite inputs.
+pub(super) fn apply_tanh_gate(values: &mut [f32], gate: &[f32]) {
+    assert_eq!(values.len(), gate.len());
+    let (value_lanes, value_tail) = values.as_chunks_mut::<8>();
+    let (gate_lanes, gate_tail) = gate.as_chunks::<8>();
+    let one = f32x8::ONE;
+    let two = f32x8::splat(2.0);
+    for (values, &gate) in value_lanes.iter_mut().zip(gate_lanes) {
+        let gate = f32x8::from(gate);
+        // tanh(x) = sign(x) * (1 - 2 / (exp(2|x|) + 1)). Clamp
+        // the exponent argument before exp: wide's exp returns zero outside
+        // its supported range, which would otherwise make negative gates
+        // produce 1 + tanh(x) == 1 instead of the correct limiting zero.
+        let magnitude = gate.abs();
+        let exponent = (magnitude * two).min(f32x8::splat(80.0));
+        let tanh_magnitude = one - two / (exponent.exp() + one);
+        let tanh = gate
+            .cmp_le(f32x8::ZERO)
+            .blend(-tanh_magnitude, tanh_magnitude);
+        let factor = gate.is_nan().blend(gate, one + tanh);
+        *values = (f32x8::from(*values) * factor).to_array();
+    }
+    for (value, &gate) in value_tail.iter_mut().zip(gate_tail) {
+        *value *= 1.0 + gate.tanh();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::gelu;
+    use super::{Matrix, apply_tanh_gate, fourier, gelu, multiply};
+
+    #[test]
+    fn multiply_respects_strided_and_transposed_views() {
+        let left = [1.0, 2.0, 3.0, -99.0, 4.0, 5.0, 6.0, -99.0];
+        let right = [7.0, 8.0, 9.0, -99.0, 10.0, 11.0, 12.0, -99.0];
+        let result = multiply(
+            Matrix::strided(&left, 2, 3, 4),
+            Matrix::strided(&right, 2, 3, 4).transpose(),
+        );
+        assert_eq!(result, [50.0, 68.0, 122.0, 167.0]);
+    }
+
+    #[test]
+    fn vector_fourier_matches_scalar_sine_and_cosine() {
+        let frequencies = std::array::from_fn::<_, 32, _>(|i| (i as f32 - 16.0) / 8.0);
+        for value in [-1e20, -128.0, -1.0, 0.0, 1.0, 128.0, 1e20] {
+            let mut sines = [0.0; 32];
+            let mut cosines = [0.0; 32];
+            fourier(value, &frequencies, &mut sines, &mut cosines);
+            for ((sine, cosine), frequency) in sines.into_iter().zip(cosines).zip(frequencies) {
+                let (expected_sine, expected_cosine) = (value * frequency).sin_cos();
+                assert!((sine - expected_sine).abs() <= 1e-6);
+                assert!((cosine - expected_cosine).abs() <= 1e-6);
+            }
+        }
+    }
 
     #[test]
     fn vector_gelu_matches_the_scalar_reference() {
@@ -215,5 +378,35 @@ mod tests {
                 "GELU at {value}: {result} versus {expected}"
             );
         }
+    }
+
+    #[test]
+    fn vector_tanh_gate_matches_scalar_and_handles_extremes() {
+        let gates = [
+            -f32::MAX,
+            -20.0,
+            -3.0,
+            -0.5,
+            0.0,
+            0.5,
+            3.0,
+            20.0,
+            f32::MAX,
+            -1.25,
+            1.25,
+        ];
+        let original = [1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0, 9.0, 10.0, -11.0];
+        let mut actual = original;
+        apply_tanh_gate(&mut actual, &gates);
+        for ((actual, value), gate) in actual.into_iter().zip(original).zip(gates) {
+            let expected = value * (1.0 + gate.tanh());
+            assert!(actual.is_finite(), "nonfinite result for gate {gate}");
+            assert!(
+                (actual - expected).abs() <= 2e-6 * expected.abs().max(1.0),
+                "gate {gate}: {actual} versus {expected}"
+            );
+        }
+        assert_eq!(actual[0], 0.0);
+        assert_eq!(actual[8], 18.0);
     }
 }

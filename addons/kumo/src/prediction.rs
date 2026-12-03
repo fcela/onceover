@@ -12,12 +12,12 @@ use polars::prelude::*;
 use pyo3::PyResult;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 
+use crate::cpu::{CpuKumo, recipe::QUANTILES};
 use crate::scoring::polars_error;
 
 const MAX_CONTEXT: usize = 4096;
 const MAX_QUERY: usize = 1024;
 const MAX_CELLS: usize = 131_072;
-const QUANTILES: usize = 999;
 const CONTEXT_ID: &str = "onceover-predict";
 
 pub(crate) struct Prepared {
@@ -206,24 +206,52 @@ async fn query(
             })
             .await
             .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
-        let quantiles = result.output.values;
-        if quantiles.len() != n * QUANTILES {
-            return Err(PyRuntimeError::new_err(
-                "unexpected Kumo regression output shape",
-            ));
-        }
-        for values in quantiles.as_chunks::<QUANTILES>().0 {
-            let mean = values.iter().map(|&v| f64::from(v)).sum::<f64>() / QUANTILES as f64;
-            if !mean.is_finite() {
-                return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));
-            }
-            columns[0].push(mean);
-            for (column, &index) in columns[1..].iter_mut().zip(levels) {
-                column.push(f64::from(values[index]));
-            }
-        }
+        append_batch(&mut columns, &result.output.values, n, levels)?;
     }
     Ok(columns)
+}
+
+pub(crate) fn predict_cpu(
+    model: &mut CpuKumo,
+    input: Prepared,
+    num_estimators: usize,
+    seed: u64,
+) -> PyResult<Vec<Vec<f64>>> {
+    let fitted = model
+        .fit_recipe(&input.context, num_estimators, seed)
+        .map_err(PyRuntimeError::new_err)?;
+    let mut columns = vec![Vec::with_capacity(input.query.len()); input.levels.len() + 1];
+    for batch in input.query.chunks(input.batch_rows) {
+        let quantiles = model
+            .query_full_recipe(&fitted, batch)
+            .map_err(PyRuntimeError::new_err)?;
+        append_batch(&mut columns, &quantiles, batch.len(), &input.levels)?;
+    }
+    Ok(columns)
+}
+
+fn append_batch(
+    columns: &mut [Vec<f64>],
+    quantiles: &[f32],
+    n: usize,
+    levels: &[usize],
+) -> PyResult<()> {
+    if quantiles.len() != n * QUANTILES {
+        return Err(PyRuntimeError::new_err(
+            "unexpected Kumo regression output shape",
+        ));
+    }
+    for values in quantiles.as_chunks::<QUANTILES>().0 {
+        let mean = values.iter().map(|&v| f64::from(v)).sum::<f64>() / QUANTILES as f64;
+        if !mean.is_finite() {
+            return Err(PyRuntimeError::new_err("invalid Kumo regression quantiles"));
+        }
+        columns[0].push(mean);
+        for (column, &index) in columns[1..].iter_mut().zip(levels) {
+            column.push(f64::from(values[index]));
+        }
+    }
+    Ok(())
 }
 
 /// The prediction frame: `mean`, then one `q<level>` column per requested level.
