@@ -18,7 +18,7 @@ use math::{Matrix, fourier, gelu, multiply, rms_norm};
 
 const READOUT_TOKENS: usize = 4;
 // Limit concurrent scratch space on wide tables and large context sets.
-const QUERY_TILE_CELLS: usize = 2_048;
+const QUERY_TILE_CELLS: usize = 4_096;
 const MAX_PARALLEL_CELLS: usize = 32_768;
 
 pub(crate) struct CpuKumo {
@@ -116,6 +116,7 @@ impl CpuKumo {
                 (sum / observed.max(1) as f64) as f32
             })
             .collect();
+        let embed_start = std::time::Instant::now();
         let mut columns = Vec::with_capacity(self.config.embedding_layers);
         let mut features = self.row_embedding.encode(
             table.x,
@@ -129,6 +130,7 @@ impl CpuKumo {
                 *value += label * weight;
             }
         }
+        let layer_start = std::time::Instant::now();
         let mut layers = Vec::with_capacity(self.config.layers);
         for (i, layer) in self.context_layers.iter().enumerate() {
             let cache = layer.key_values(features.clone(), rows);
@@ -137,6 +139,7 @@ impl CpuKumo {
             }
             layers.push(cache);
         }
+        eprintln!("fit embedding {:?}, context layers {:?}", layer_start.duration_since(embed_start), layer_start.elapsed());
         Ok((
             Context {
                 rows,
@@ -306,27 +309,13 @@ impl TabularBackend for CpuKumo {
         if let ([context], [values]) = (contexts, inputs) {
             return self.query(context, values, rows).map(|result| vec![result]);
         }
-        if inputs.len() > 1
-            && inputs
-                .iter()
-                .all(|values| values.len() <= MAX_PARALLEL_CELLS)
-        {
-            self.workers.install(|| {
-                contexts
-                    .par_iter()
-                    .zip(inputs)
-                    .map(|(context, values)| self.query_member(context, values, rows))
-                    .collect()
-            })
-        } else {
-            // Run wide ensembles one member at a time to bound scratch
-            // space, and parallelize each member across its query rows.
+        self.workers.install(|| {
             contexts
-                .iter()
+                .par_iter()
                 .zip(inputs)
-                .map(|(context, values)| self.query(context, values, rows))
+                .map(|(context, values)| self.query_member(context, values, rows))
                 .collect()
-        }
+        })
     }
 
     fn predict(&mut self, table: &Table<'_>) -> Result<Output, String> {

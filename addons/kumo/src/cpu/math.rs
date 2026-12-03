@@ -61,16 +61,25 @@ thread_local! {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn parallel_fit<T>(operation: impl FnOnce() -> T) -> T {
-    struct ResetParallelism;
+    with_parallel_gemm(true, operation)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn parallel_gemm_enabled() -> bool {
+    PARALLEL_GEMM.get()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn with_parallel_gemm<T>(enabled: bool, operation: impl FnOnce() -> T) -> T {
+    struct ResetParallelism(bool);
 
     impl Drop for ResetParallelism {
         fn drop(&mut self) {
-            PARALLEL_GEMM.set(false);
+            PARALLEL_GEMM.set(self.0);
         }
     }
 
-    PARALLEL_GEMM.set(true);
-    let _reset = ResetParallelism;
+    let _reset = ResetParallelism(PARALLEL_GEMM.replace(enabled));
     operation()
 }
 
