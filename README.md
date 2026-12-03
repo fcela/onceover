@@ -226,8 +226,8 @@ alongside the precision gate reductions.
 ## Kumo anomaly scoring
 
 Install [`onceover[kumo]`](addons/kumo/README.md) to score unusual numeric
-values in context with `onceover.KumoModel()`. The add-on runs Kumo Tabular
-through Paddock inside the Python process.
+values in context with `onceover.KumoModel()`. A native Rust extension
+runs the embedded Kumo engine inside the Python process.
 
 ## Rust and development
 
