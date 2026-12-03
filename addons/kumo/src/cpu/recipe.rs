@@ -1,4 +1,4 @@
-//! Fit the Paddock regression recipe and reduce just the three scores we use.
+//! Fit the Paddock regression recipe for CPU prediction and anomaly scoring.
 
 use paddock_engine::tabular::TabularBackend;
 use paddock_models::kumo::recipe::{Cell, Fitted, MAX_ESTIMATORS, RawTable};
@@ -55,26 +55,7 @@ impl CpuKumo {
         fitted: &FittedContext,
         query: &[Vec<Cell>],
     ) -> Result<Vec<[f32; 3]>, String> {
-        fitted.recipe.validate_query(query)?;
-        let transformed: Vec<_> = fitted
-            .recipe
-            .members
-            .iter()
-            .map(|member| member.transform(query))
-            .collect();
-        let inputs: Vec<_> = transformed.iter().map(Vec::as_slice).collect();
-        let outputs: Vec<_> = self
-            .query_many(&fitted.contexts, &inputs, query.len())?
-            .into_iter()
-            .map(|output| output.values)
-            .collect();
-        if outputs.len() != fitted.recipe.members.len()
-            || outputs
-                .iter()
-                .any(|output| output.len() != query.len() * QUANTILES)
-        {
-            return Err("unexpected Kumo regression output shape".into());
-        }
+        let outputs = self.query_outputs(fitted, query)?;
         // Paddock also checks the unselected tails for overflow after
         // the inverse target transform and ensemble trimming.
         let safe_abs = ((f64::from(f32::MAX) - fitted.recipe.target_mean.abs())
@@ -95,6 +76,45 @@ impl CpuKumo {
         Ok(self
             .workers
             .install(|| reduce_selected(&fitted.recipe, outputs, query.len())))
+    }
+
+    pub(crate) fn query_full_recipe(
+        &mut self,
+        fitted: &FittedContext,
+        query: &[Vec<Cell>],
+    ) -> Result<Vec<f32>, String> {
+        let outputs = self.query_outputs(fitted, query)?;
+        fitted
+            .recipe
+            .reduce(&outputs, &Task::Regression, query.len())
+    }
+
+    fn query_outputs(
+        &mut self,
+        fitted: &FittedContext,
+        query: &[Vec<Cell>],
+    ) -> Result<Vec<Vec<f32>>, String> {
+        fitted.recipe.validate_query(query)?;
+        let transformed: Vec<_> = fitted
+            .recipe
+            .members
+            .iter()
+            .map(|member| member.transform(query))
+            .collect();
+        let inputs: Vec<_> = transformed.iter().map(Vec::as_slice).collect();
+        let outputs: Vec<_> = self
+            .query_many(&fitted.contexts, &inputs, query.len())?
+            .into_iter()
+            .map(|output| output.values)
+            .collect();
+        if outputs.len() != fitted.recipe.members.len()
+            || outputs
+                .iter()
+                .any(|output| output.len() != query.len() * QUANTILES)
+        {
+            return Err("unexpected Kumo regression output shape".into());
+        }
+        Ok(outputs)
     }
 }
 

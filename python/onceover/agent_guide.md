@@ -1,6 +1,6 @@
 # Agent guide: profiling a table with onceover
 
-Reviewed for onceover 0.1.10.
+Reviewed for onceover 0.1.11.
 `onceover.capabilities()` lists detector purposes, requirements, and triggers.
 
 ## 1. Hand over what you know before the call
@@ -82,7 +82,7 @@ constraints; `report.to_html()` (`html` extra) renders HTML.
 ## 4. Detector selection
 
 The default set runs 31 of 48 registered detectors.
-Use `detectors=[...]` to focus a run or `onceover.ALL_DETECTORS` for all. `entity_fingerprints`
-compares entity mixes by rows or weights along an axis.
+Use `detectors=[...]` or `onceover.ALL_DETECTORS`.
+`entity_fingerprints` compares row or weight mixes along an axis.
 
-Kumo via `onceover[kumo]`.
+Install `onceover[kumo]` for `onceover.KumoModel()`.

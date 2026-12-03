@@ -78,6 +78,17 @@ Python 3.13.7, Polars 2.0.0, and four Rayon threads, profiling took
 125.90 seconds and peak RSS was 6.37 GiB, 3.30 GiB above the
 pre-profile reading. [Run record](../../benchmarks/results/2m-200-0.1.10.json)
 
+## Release check for 0.1.11
+
+The macOS ARM64 release wheel passed all nine checks on 2,000,000 rows
+and 200 columns with the standard budget, including both exact
+cardinalities and all planted relationships in the final columns. The
+run flagged zero independent noise targets as predictable. It used
+macOS 27.2.1, Python 3.13.7, Polars 2.2.0, and four Rayon threads.
+Profiling took 387.79 seconds and peak RSS was 5.95 GiB. Other
+CPU-intensive work shared the host during this correctness check.
+[Run record](../../benchmarks/results/2m-200-0.1.11.json)
+
 ## Reproducing the benchmark
 
 From a checkout of the version to measure, install its package and benchmark
