@@ -223,6 +223,12 @@ columns, with planted relationships beyond column 64; the
 documents 200,000 × 200 profiling in 17.2s at 1.05 GiB peak RSS on 2 threads
 alongside the precision gate reductions.
 
+## Kumo anomaly scoring
+
+Install [`onceover[kumo]`](addons/kumo/README.md) to score unusual numeric
+values in context with `onceover.KumoModel()`. The add-on runs Kumo Tabular
+through Paddock inside the Python process.
+
 ## Rust and development
 
 All core profiling (`profile`, `profile_many`, `infer_spec`,

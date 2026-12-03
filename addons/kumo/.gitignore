@@ -1,0 +1,5 @@
+/target/
+/dist/
+/licenses/CUDA-runtime.txt
+/python/onceover_kumo/_native*.so
+/python/onceover_kumo/_native*.pyd

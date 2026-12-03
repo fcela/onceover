@@ -27,6 +27,7 @@ project:
     - title: Part II — Case studies
       children:
         - file: case_studies/vendor_extract.ipynb
+        - file: case_studies/kumo_invoice_anomalies.ipynb
         - file: case_studies/feature_trimming.ipynb
         - file: case_studies/churn_shift.ipynb
         - file: case_studies/delivery_drift.ipynb

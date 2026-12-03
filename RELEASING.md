@@ -97,3 +97,19 @@ The PyPI and crates.io jobs wait for successful checks and all build artifacts.
 If a registry upload fails, fix its configuration and rerun failed jobs.
 Already published files and crate versions are skipped. Published versions
 are immutable; use a new version to change their contents.
+
+## Releasing onceover-kumo
+
+Register a [pending PyPI Trusted Publisher](https://pypi.org/manage/account/publishing/)
+for `onceover-kumo`, with GitHub owner `fcela`, repository `onceover`,
+workflow filename `kumo.yml`, and environment `pypi-kumo`.
+
+Set the same add-on version in `addons/kumo/pyproject.toml` and
+`addons/kumo/Cargo.toml`. Run the **Kumo wheels** workflow against the
+release commit to build and smoke-test all five wheels. To exercise CUDA
+inference from the wheel's embedded kernels, install it on an NVIDIA machine
+and run `ONCEOVER_KUMO_TEST_LIVE=1 ONCEOVER_KUMO_TEST_DEVICE=cuda python -m pytest -q addons/kumo/tests`.
+The test loads the same Hugging Face checkpoint as `KumoModel()`. Once
+verified, push `kumo-vX.Y.Z` from that commit to publish the wheels to PyPI.
+Publish the add-on before the first `onceover` release that declares the
+`kumo` extra so `pip install 'onceover[kumo]'` can resolve both packages.

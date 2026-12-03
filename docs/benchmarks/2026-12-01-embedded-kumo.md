@@ -1,0 +1,183 @@
+# Embedded Kumo anomaly scoring (2026-12-01)
+
+The optional `onceover-kumo` wheel ran Paddock's Kumo Tabular engine in the
+Python process on an Apple M4 with 24 GB of memory, macOS 27.2.1, CPython
+3.13.7, and Polars 2.0.0. Paddock was pinned to `a10f501b` (0.1.22), with
+its small F32 regression checkpoint. The safetensors SHA-256 was
+`fd77cabc96866b6708231fa53e31da79a46a8902db219078fed2fcc75d5493aa`.
+[Original NVIDIA weights](https://huggingface.co/nvidia/Kumo-Tabular/blob/3c3e10bbdb590ace29e7026847f92db3c603096d/small/regressor.pt)
+
+## Protocol
+
+The benchmark generates 2,048 invoice rows. The total depends on product,
+quantity, discount, and independent noise. Twenty rows receive a $45
+increase or decrease while staying within the clean table's overall range.
+Each scan uses 512 context rows, 512 separate calibration rows, four
+estimators, and a 1% per-row reporting threshold. The result scores 1,024
+held-out rows. A fresh Python process times the add-on import, the model
+constructor, the first scoring call, and five further scoring calls on the
+same loaded model. A clean copy of the table provides the negative control.
+
+```sh
+python benchmarks/kumo_embedded.py
+```
+
+## Results
+
+| Measurement | Apple M4 |
+| --- | ---: |
+| Add-on import after Polars | 7.7 ms |
+| Model construction on the first run | 218.6 s |
+| Model construction in a subsequent process with cached shaders | 0.47 s |
+| First scoring call after construction | 1.89 s |
+| Median of five warm scoring calls | 1.64 s |
+| Warm scoring range | 1.59–1.73 s |
+| Held-out rows scored per second, including refit and calibration time | 623 |
+
+Metal's compiler was active during the initial constructor call. Paddock's
+Kumo loader compiles and specializes the shared Metal shader bundle,
+so initial construction dominated the run. Each warm scoring call reused
+the checkpoint in GPU memory and reused its fitted context across the
+calibration and scoring batches for that call. The Linux cross-build ran
+concurrently with this measurement.
+[Paddock Metal loader](https://github.com/truespar/paddock/blob/a10f501b67a91f576a696deb96cdc02094f66438/crates/paddock-metal/src/device.rs#L332)
+
+Kumo flagged 9 of the 12 planted rows in the scoring split and zero of the
+other 1,012 scored rows. On the clean copy it flagged 5 of 1,024 rows
+(0.49%). The second process returned the same counts and took a median
+1.58 seconds per warm scan. These counts apply to this synthetic table
+and split.
+
+After adding support for narrow integer columns and projecting selected
+columns before transfer, the rebuilt wheel returned the same flags. In
+that run, after the cross-build completed, import took 4.3 ms, cached
+construction took 0.24 s, the first scoring call took 1.28 s, and the
+median of five warm scans was 1.32 s (778 scored rows per second).
+The installed wheel also passed the live scoring tests on Polars 1.28.1
+and 2.0.0.
+
+## Numerical comparison with NVIDIA's CPU implementation
+
+An offline run of `structured-data-models` 0.2.1 with PyTorch 2.15.0 used
+the original small checkpoint and a prepared input with 32 context rows,
+3 query rows, and 3 features. The input uses a seeded normal matrix with
+one categorical column and a missing numeric cell. For both direct Metal
+prediction and prediction through a fitted Metal context, the maximum
+absolute difference across the 2,997 raw quantiles was `7.87e-6`.
+
+## Native CPU backend
+
+The native backend uses the same Paddock recipe, context split, calibration,
+and ranking as Metal. It caches the attention keys and values for the
+context and reuses them across the held-out batches. On the same M4 machine,
+using Accelerate for matrix multiplication, the native CPU implementation
+matched the 2,997 NVIDIA reference quantiles with a maximum absolute
+difference of `1.07e-5`. The first query also agreed when scored alone
+using the same fitted context.
+The portable matrix multiplication path used on Linux and Windows also
+passed the fixture when exercised on the M4, with a maximum absolute
+difference of `8.82e-6`.
+
+The ignored Rust test `cpu::tests::agrees_with_nvidia_reference` uses
+`ONCEOVER_KUMO_MODEL` for the prepared checkpoint and `ONCEOVER_KUMO_ORACLE`
+for a text fixture with three whitespace-delimited lines. Generate the
+lines from the original NVIDIA `small/regressor.pt` using
+`structured-data-models` 0.2.1 and PyTorch 2.15.0.
+
+```python
+from pathlib import Path
+import torch
+from sdm.models.kumo.tabular.model import MODEL_KWARGS, _KumoTabular
+
+torch.set_num_threads(2)
+model = _KumoTabular(num_classes=0, num_quantiles=999, device="meta", **MODEL_KWARGS["small"])
+model.load_state_dict(torch.load("regressor.pt", map_location="cpu", weights_only=True), assign=True)
+model.eval()
+generator = torch.Generator().manual_seed(20261201)
+x = torch.randn((1, 35, 3), generator=generator)
+x[0, :, 1] = torch.arange(35) % 3
+x[0, 5, 0] = float("nan")
+y = torch.randn((1, 32), generator=generator)
+with torch.inference_mode():
+    quantiles = model(x, y, torch.tensor([[False, True, False]]))
+lines = [" ".join(map(str, tensor.flatten().tolist())) for tensor in (x, y, quantiles)]
+Path("kumo-oracle.txt").write_text("\n".join(lines) + "\n")
+```
+
+```sh
+python benchmarks/kumo_embedded.py --device cpu --runs 3
+```
+
+| Measurement | Apple M4 CPU |
+| --- | ---: |
+| Model construction with cached weights | 0.15 s |
+| First scoring call | 5.07 s |
+| Median of three warm scans | 5.03 s |
+| Warm scoring range | 5.03–5.05 s |
+| Held-out rows scored per second, including refit and calibration | 203 |
+
+The CPU run scored 1,024 rows, flagged 9 of the 12 planted changes in the
+scoring set, and flagged zero other rows on the planted table. The clean
+control returned 5 flags in 1,024 scored rows. The CPU and Metal results
+flagged the same nine planted invoices. For those rows, the largest
+absolute difference in a predicted median or interval bound was $0.00006104.
+
+## Matched CPU comparison with NVIDIA
+
+The Mac ARM64 comparison used `structured-data-models` 0.3.0 and
+PyTorch 2.15.0. Both implementations used the same small regression
+checkpoint, 2,048 invoice rows, three features, and the same ordered
+split of 512 context rows, 512 calibration rows, and 1,024 scoring rows.
+They scored the calibration and scoring rows in batches of 1,024 and 512,
+then applied the same 1% calibration threshold. Each scan timed fitting,
+cached queries, calibration, and flag extraction. NVIDIA's conversion
+to `TableTensor` ran before timing. The figures are medians of three
+alternating runs per implementation after one warmup each.
+
+| Estimators | NVIDIA CPU settings | Native CPU | NVIDIA SDM | Native speedup |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | 4 threads, default batching | 0.554 s | 0.720 s | 1.30× |
+| 4 | 4 threads, default batching | 1.875 s | 2.630 s | 1.40× |
+| 4 | 4 threads, batched estimators | 1.618 s | 2.483 s | 1.53× |
+| 4 | 8 threads, batched estimators | 1.625 s | 2.477 s | 1.52× |
+
+Both implementations flagged nine planted invoices and zero other rows
+in these runs. Before optimization, the matched four-estimator scan took
+5.35 seconds natively and 2.55 seconds in NVIDIA SDM. The native backend
+now vectorizes activation and softmax, reuses rotary positions, uses
+direct attention for short sequences, and schedules independent ensemble
+members or query blocks concurrently. This comparison measures one table
+shape on the Mac CPU.
+
+To reproduce the row order, run the following with Rust dependencies
+`rand = "=0.10.4"` and `rand_chacha = "=0.10.0"` and redirect its output to
+`row-order.txt`.
+
+```rust
+use rand::SeedableRng;
+use rand::seq::{IteratorRandom, SliceRandom};
+use rand_chacha::ChaCha8Rng;
+
+fn main() {
+    let mut rng = ChaCha8Rng::seed_from_u64(10);
+    let mut rows = (0..2048).filter(|_| true).sample(&mut rng, 2048);
+    rows.shuffle(&mut rng);
+    for row in rows {
+        println!("{row}");
+    }
+}
+```
+
+Run from the repository root with both packages and the checkpoint available.
+
+```sh
+python benchmarks/compare_kumo_cpu.py row-order.txt --estimators 1
+python benchmarks/compare_kumo_cpu.py row-order.txt
+python benchmarks/compare_kumo_cpu.py row-order.txt --nvidia-batch 0 --nvidia-threads 8
+```
+
+The Linux x86-64 CPU wheel also passed all four add-on tests in a local
+Docker container on the M4. The container had networking disabled during
+inference and used a copy of the original `regressor.pt`. A subsequent
+`KumoModel()` call loaded the prepared cache and selected the CPU backend.
+The timing table uses the direct macOS ARM64 runs.
