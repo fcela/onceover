@@ -5,6 +5,7 @@
 
 mod layers;
 mod math;
+pub(crate) mod recipe;
 
 use std::path::Path;
 
