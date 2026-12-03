@@ -1,4 +1,4 @@
-name: Kumo Windows CPU benchmark
+name: Kumo Linux CPU benchmark
 
 on:
   workflow_dispatch:
@@ -7,10 +7,18 @@ permissions:
   contents: read
 
 jobs:
-  windows-cpu:
-    name: Published wheel vs. NVIDIA SDM on Windows CPU
-    runs-on: windows-2022
+  linux-cpu:
+    name: Published wheel vs. NVIDIA SDM on Linux CPU / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -18,8 +26,9 @@ jobs:
           python-version: '3.13'
       - name: Record CPU and install the released packages
         run: |
-          Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors
-          python -m pip install --only-binary=:all: torch==2.15.0 structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0"
+          lscpu | sed -n '1,25p'
+          python -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+          python -m pip install --only-binary=:all: structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0"
       - name: Compare warm scoring with the same held-out rows
         shell: bash
         run: |
@@ -31,5 +40,5 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: windows-cpu-benchmark
+          name: linux-${{ matrix.arch }}-cpu-benchmark
           path: results/
