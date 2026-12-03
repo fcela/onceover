@@ -1,6 +1,7 @@
-//! Native Python bindings for conditional anomaly scoring with Paddock.
+//! Native Python bindings for Kumo prediction and conditional anomaly scoring with Paddock.
 
 mod cpu;
+mod prediction;
 mod scoring;
 
 use std::path::PathBuf;
@@ -119,6 +120,56 @@ impl KumoModel {
                 .block_on(scoring::predict(&model, prepared, &options))?;
             drop(model);
             scoring::to_frame(&scores, options.alpha)
+                .map(PyDataFrame)
+                .map_err(scoring::polars_error)
+        })
+    }
+
+    /// Predict the target for each query row from the context rows.
+    ///
+    /// The context (features and a numeric target) is fitted once and every
+    /// query row is predicted from it. The result has one row per query row,
+    /// in order: `mean`, the mean of the 999 predicted quantiles, and a
+    /// `q<level>` column for each requested quantile level (multiples of
+    /// 0.001). Context rows with a missing target are left out. A feature is
+    /// read as labels or numbers by its dtype in `context`.
+    #[pyo3(signature = (context, query, *, target, features, seed=0, num_estimators=4, quantiles=Vec::new()))]
+    #[allow(clippy::too_many_arguments)]
+    fn predict(
+        &self,
+        py: Python<'_>,
+        context: &Bound<'_, PyAny>,
+        query: &Bound<'_, PyAny>,
+        target: &str,
+        features: Vec<String>,
+        seed: u64,
+        num_estimators: usize,
+        quantiles: Vec<f64>,
+    ) -> PyResult<PyDataFrame> {
+        let selected = scoring::selected_columns(target, &features)?;
+        let context = context.get_item(selected)?.extract::<PyDataFrame>()?;
+        let query = query.get_item(features.clone())?.extract::<PyDataFrame>()?;
+        py.detach(|| {
+            let prepared = prediction::prepare(
+                &context.0,
+                &query.0,
+                target,
+                &features,
+                num_estimators,
+                &quantiles,
+            )?;
+            let model = self
+                .model
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
+            let columns = self.runtime.block_on(prediction::predict(
+                &model,
+                prepared,
+                num_estimators,
+                seed,
+            ))?;
+            drop(model);
+            prediction::to_frame(columns, &quantiles)
                 .map(PyDataFrame)
                 .map_err(scoring::polars_error)
         })

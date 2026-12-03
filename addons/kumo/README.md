@@ -65,6 +65,23 @@ on a connected machine and copy it to the offline machine. Pass its path to
 `onceover.KumoModel(model_path=r"C:\weights\regressor.pt")`. The add-on verifies
 the file and prepares its local cache offline.
 
+## Predict new rows
+
+`model.predict(context, query, target=..., features=[...])` fits Kumo on the
+context rows once and predicts the target for every query row, in query
+order. The result has a `mean` column, the mean of the 999 predicted
+quantiles, and a `q<level>` column for each level passed as
+`quantiles=[0.05, 0.5, 0.95]` (multiples of 0.001). Context rows with a
+missing target are left out. A feature is read as labels or numbers by its
+dtype in the context. The fitted context must fit the backend's 1 GiB
+context cache: on a table of 4,000 rows and 21 features, four estimators fit
+and eight do not.
+
+```python
+predicted = model.predict(train, new_rows, target="y", features=["x1", "x2"],
+                          num_estimators=4, quantiles=[0.05, 0.95])
+```
+
 ## What the result measures
 
 The seed determines a uniform sample and split of eligible row positions.
