@@ -48,20 +48,16 @@ jobs:
             python -m pip install --only-binary=:all: torch==2.15.0
           fi
           python -m pip install --only-binary=:all: structured-data-models==0.3.0 onceover-kumo==0.1.0 pandas "polars==2.2.0" pytest
-      - name: Benchmark the published add-on
-        run: |
-          mkdir -p results
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/released-one-estimator.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/released-four-batched-estimators.log
       - name: Benchmark the candidate and check CPU inference
         env:
           ONCEOVER_KUMO_TEST_LIVE: '1'
           ONCEOVER_KUMO_TEST_DEVICE: cpu
         run: |
           python -m pip install --force-reinstall --no-deps addons/kumo/dist/*.whl
+          mkdir -p results
           python -m pytest -q addons/kumo/tests
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --nvidia-threads 4 | tee results/candidate-one-estimator.log
-          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-threads 4 | tee results/candidate-four-estimators.log
+          python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --estimators 1 --extra-features 1 --nvidia-threads 4 | tee results/candidate-distinct.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-four-batched-estimators.log
           python benchmarks/compare_kumo_cpu.py benchmarks/kumo-windows-row-order.txt --extra-features 40 --nvidia-batch 0 --nvidia-threads 4 | tee results/candidate-wide.log
       - uses: actions/upload-artifact@v6

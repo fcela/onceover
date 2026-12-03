@@ -15,15 +15,10 @@ use tokio::runtime::{Builder, Runtime};
 
 #[pyclass(module = "onceover_kumo")]
 struct KumoModel {
-    // Keep each fit and its queries together so calls can reuse the model.
-    model: Mutex<Inference>,
+    // Keep fit, query and release together on this model's worker.
+    model: Mutex<Tabular>,
     runtime: Runtime,
     device: &'static str,
-}
-
-enum Inference {
-    Cpu(Box<cpu::CpuKumo>),
-    Gpu(Tabular),
 }
 
 #[pymethods]
@@ -115,16 +110,16 @@ impl KumoModel {
         };
         py.detach(|| {
             let prepared = scoring::prepare(&df.0, target, &features, &options)?;
-            let mut model = self
+            let model = self
                 .model
                 .lock()
                 .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
-            let scores = match &mut *model {
-                Inference::Cpu(cpu) => scoring::predict_cpu(cpu, prepared, &options),
-                Inference::Gpu(gpu) => self
-                    .runtime
-                    .block_on(scoring::predict(gpu, prepared, &options)),
-            }?;
+            let scores = self.runtime.block_on(scoring::predict(
+                &model,
+                prepared,
+                &options,
+                self.device == "cpu",
+            ))?;
             drop(model);
             scoring::to_frame(&scores, options.alpha)
                 .map(PyDataFrame)
@@ -138,17 +133,17 @@ fn load(
     gpu: usize,
     kernel_pack: Option<PathBuf>,
     device: &str,
-) -> PyResult<(Inference, &'static str)> {
+) -> PyResult<(Tabular, &'static str)> {
     if device == "auto" && gpu == 0 && kernel_pack.is_none() {
         // GPU availability is decided when the backend opens its device.
         if let Ok(gpu_model) = load_gpu(path.clone(), gpu, None) {
-            return Ok((Inference::Gpu(gpu_model), GPU_BACKEND));
+            return Ok((gpu_model, GPU_BACKEND));
         }
     } else if device != "cpu" {
-        return load_gpu(path, gpu, kernel_pack).map(|model| (Inference::Gpu(model), GPU_BACKEND));
+        return load_gpu(path, gpu, kernel_pack).map(|model| (model, GPU_BACKEND));
     }
-    cpu::CpuKumo::load(&path)
-        .map(|model| (Inference::Cpu(Box::new(model)), "cpu"))
+    Tabular::spawn(move || cpu::CpuKumo::load(&path))
+        .map(|model| (model, "cpu"))
         .map_err(PyRuntimeError::new_err)
 }
 

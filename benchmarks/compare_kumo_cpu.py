@@ -87,16 +87,20 @@ def main():
         return set(scores.filter("is_anomaly")["__row"])
 
     def run_nvidia():
+        phase_start = perf_counter()
         nvidia.fit(
             x[:_CONTEXT], y[:_CONTEXT], num_estimators=args.estimators,
             estimator_batch_size=args.nvidia_batch or None,
             generator=torch.Generator(device="cpu").manual_seed(_SEED),
         )
+        fit_seconds = perf_counter() - phase_start
+        phase_start = perf_counter()
         bounds = []
         for start in range(_CONTEXT, _ROWS, _BATCH):
             quantiles = nvidia.predict(x[start:start + _BATCH]).numerical
             assert quantiles.shape[-1] == 999, quantiles.shape
             bounds.append(quantiles[..., [49, 949]].cpu().numpy())
+        print(f"sdm fit {fit_seconds:.3f}s queries {perf_counter()-phase_start:.3f}s", flush=True)
         intervals = np.concatenate(bounds)
         scores = np.maximum(np.maximum(intervals[:, 0] - actual, actual - intervals[:, 1]), 0)
         null = np.sort(scores[:_CALIBRATION])

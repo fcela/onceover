@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::math::{Matrix, dot, gelu, inv_rms, multiply, rms_norm, softmax};
+use super::math::{Matrix, apply_tanh_gate, dot, gelu, inv_rms, multiply, rms_norm, softmax};
 
 pub(super) type Weights = HashMap<String, Vec<f32>>;
 
@@ -149,11 +149,16 @@ impl Block {
             });
             let log_length = (cache.length as f32).ln();
             let head_width = self.width / self.heads;
-            for (i, value) in queries.iter_mut().enumerate() {
-                *value *= log_length * scales[(i / head_width) % self.heads];
-                if let Some(gate) = &gate {
-                    *value *= 1.0 + gate[i].tanh();
+            for row in queries.chunks_exact_mut(self.width) {
+                for (head_index, head) in row.chunks_exact_mut(head_width).enumerate() {
+                    let scale = log_length * scales[head_index];
+                    for value in head.iter_mut() {
+                        *value *= scale;
+                    }
                 }
+            }
+            if let Some(gate) = &gate {
+                apply_tanh_gate(&mut queries, gate);
             }
         }
         let attention = self.attend(&queries, length, cache);
