@@ -4,7 +4,7 @@ Score numeric values that are unusual given the other fields in their row.
 A native Rust extension runs Kumo Tabular inference inside your Python
 process. The wheel embeds Paddock and the CPU backend. GPU inference uses
 native Metal or CUDA kernels. Python provides the API and prepares the
-local regression checkpoint.
+local regression or classification checkpoint.
 
 ## Install and use
 
@@ -81,6 +81,51 @@ and eight do not.
 predicted = model.predict(train, new_rows, target="y", features=["x1", "x2"],
                           num_estimators=4, quantiles=[0.05, 0.95])
 ```
+
+## Score batches against a reference
+
+Use separate context and calibration tables with known outcomes. The model
+fits the context once, then measures how far the calibration targets fall
+outside their predicted intervals. Each incoming batch receives scores
+against that same calibration distribution.
+
+```python
+with model.fit_reference(
+    historical, calibration, target="invoice_total",
+    features=["product", "quantity", "discount"],
+) as reference:
+    monday_scores = reference.score(monday, alpha=0.05)
+    tuesday_scores = reference.score(tuesday, alpha=0.05)
+```
+
+`score()` returns the same columns as `anomalies()`. Row positions refer to
+the incoming batch. Rows with missing or non-finite targets are omitted
+from calibration and scoring. The calibration rows should represent the
+incoming rows you expect to accept. Use at least 19 finite calibration
+targets for `alpha=0.05`. The context manager releases the fitted reference.
+On GPU, the backend can expire an idle reference or evict one to stay
+within its cache limit.
+
+## Classify new rows
+
+Choose `task="classification"` to load the small classifier. The default
+download uses the same pinned NVIDIA revision and mirror configuration as
+regression. For offline use, pass the pinned
+[small classifier checkpoint](https://huggingface.co/nvidia/Kumo-Tabular/resolve/3c3e10bbdb590ace29e7026847f92db3c603096d/small/classifier.pt)
+as `model_path`.
+
+```python
+classifier = onceover.KumoModel(task="classification")
+predicted = classifier.classify(
+    historical_orders, new_orders, target="delivery_status",
+    features=["carrier", "distance", "service_level"],
+)
+```
+
+The result preserves query order and returns `predicted_label` plus a
+`probability::<label>` column for each context class. String, integer,
+Boolean, categorical, and enum targets are accepted and returned as class
+labels in string form. Context rows with null targets are omitted.
 
 ## What the result measures
 

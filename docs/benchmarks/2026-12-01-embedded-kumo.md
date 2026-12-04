@@ -300,3 +300,32 @@ production sources with one estimator. The three-feature median was
 0.971 s versus 0.991 s. Both scanners again flagged nine planted rows
 and zero extra rows. The earlier 6975P-C measurements used a prior build.
 [Production-source Intel check](https://github.com/fcela/onceover/actions/runs/47193826773)
+
+## Reference scoring and prediction reuse
+
+An Apple Silicon CPU run compared the published 0.1.1 wheel with the
+reference-scoring and classification branch. Both used the pinned small
+regression checkpoint, CPython 3.13, Polars 2.2.0, and one estimator.
+The timed calls include Polars input handling and score construction.
+Model loading and checkpoint preparation ran before timing. Each case
+used one warmup and five measured calls.
+
+The fixture has 2,048 synthetic invoices. Product is row index modulo
+three, quantity is integer division by three modulo 20, and discount is
+integer division by 60 modulo three. The target is 20 plus three times
+quantity plus the product index minus discount. The first 512 rows are
+context, the next 512 are calibration, and the last 1,024 are queries.
+The distinct control adds `((row * 691) % 2048) / 2048` as a feature.
+
+| CPU workload | Earlier path | Updated path |
+| --- | ---: | ---: |
+| Regression prediction with repeated features | 382 ms | 294 ms |
+| Regression prediction with distinct features | 408 ms | 411 ms |
+| Calibrated scoring of another batch | 372 ms | 78 ms |
+
+The prediction rows and intervals agreed within the comparison tolerance
+(0.002 absolute and 0.00001 relative). The distinct-control samples
+overlapped across builds. The scoring comparison uses the same branch
+and inputs for both columns. The first column fits and calibrates inside
+each timed call. The second fits and calibrates once, then reuses that
+reference across calls. Its scores agree with a fresh reference fit.

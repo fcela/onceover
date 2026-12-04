@@ -1,11 +1,13 @@
 //! Native Python bindings for Kumo prediction and conditional anomaly scoring with Paddock.
 
+mod classification;
 mod cpu;
 mod prediction;
+mod reference;
 mod scoring;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use paddock_engine::tabular::Tabular;
 use paddock_models::kumo::{KumoConfig, Task};
@@ -16,10 +18,15 @@ use tokio::runtime::{Builder, Runtime};
 
 #[pyclass(module = "onceover_kumo")]
 struct KumoModel {
-    // Keep each fit and its queries together so calls can reuse the model.
+    engine: Arc<Engine>,
+    device: &'static str,
+    task: Task,
+}
+
+struct Engine {
+    // Serialize work across one model and all its fitted references.
     model: Mutex<Inference>,
     runtime: Runtime,
-    device: &'static str,
 }
 
 enum Inference {
@@ -29,10 +36,10 @@ enum Inference {
 
 #[pymethods]
 impl KumoModel {
-    /// Load the small Kumo regression checkpoint from a local file, a prepared
+    /// Load a small Kumo checkpoint from a local file, a prepared
     /// Paddock directory, or the Hub cache.
     #[new]
-    #[pyo3(signature = (model_path=None, *, gpu=0, kernel_pack=None, endpoint=None, device="auto"))]
+    #[pyo3(signature = (model_path=None, *, gpu=0, kernel_pack=None, endpoint=None, device="auto", task="regression"))]
     fn new(
         py: Python<'_>,
         model_path: Option<PathBuf>,
@@ -40,7 +47,17 @@ impl KumoModel {
         kernel_pack: Option<PathBuf>,
         endpoint: Option<&str>,
         device: &str,
+        task: &str,
     ) -> PyResult<Self> {
+        let expected_task = match task {
+            "regression" => Task::Regression,
+            "classification" => Task::Classification,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "task must be 'regression' or 'classification'",
+                ));
+            }
+        };
         if !matches!(device, "auto" | "cpu" | "metal" | "cuda") {
             return Err(PyValueError::new_err(
                 "device must be 'auto', 'cpu', 'metal', or 'cuda'",
@@ -60,25 +77,28 @@ impl KumoModel {
             Some(path) if !path.is_file() => path,
             local_file => py
                 .import("onceover_kumo._checkpoint")?
-                .call_method1("checkpoint_path", (endpoint, local_file))?
+                .call_method1("checkpoint_path", (endpoint, local_file, task))?
                 .extract()?,
         };
         py.detach(move || {
             let config = KumoConfig::read(&model_path)
                 .map_err(|err| PyValueError::new_err(err.to_string()))?;
-            if config.task != Task::Regression {
-                return Err(PyValueError::new_err(
-                    "KumoModel requires a regression checkpoint",
-                ));
+            if config.task != expected_task {
+                return Err(PyValueError::new_err(format!(
+                    "KumoModel requires a {task} checkpoint"
+                )));
             }
             let runtime = Builder::new_current_thread()
                 .build()
                 .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
             let (model, device) = load(model_path, gpu, kernel_pack, device)?;
             Ok(Self {
-                model: Mutex::new(model),
-                runtime,
+                engine: Arc::new(Engine {
+                    model: Mutex::new(model),
+                    runtime,
+                }),
                 device,
+                task: expected_task,
             })
         })
     }
@@ -104,6 +124,7 @@ impl KumoModel {
         max_score_rows: usize,
         num_estimators: usize,
     ) -> PyResult<PyDataFrame> {
+        self.require_regression()?;
         let selected = scoring::selected_columns(target, &features)?;
         let df = df.get_item(selected)?.extract::<PyDataFrame>()?;
         let options = scoring::Options {
@@ -117,12 +138,14 @@ impl KumoModel {
         py.detach(|| {
             let prepared = scoring::prepare(&df.0, target, &features, &options)?;
             let mut model = self
+                .engine
                 .model
                 .lock()
                 .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
             let scores = match &mut *model {
                 Inference::Cpu(cpu) => scoring::predict_cpu(cpu, prepared, &options),
                 Inference::Gpu(gpu) => self
+                    .engine
                     .runtime
                     .block_on(scoring::predict(gpu, prepared, &options)),
             }?;
@@ -154,6 +177,7 @@ impl KumoModel {
         num_estimators: usize,
         quantiles: Vec<f64>,
     ) -> PyResult<PyDataFrame> {
+        self.require_regression()?;
         let selected = scoring::selected_columns(target, &features)?;
         let context = context.get_item(selected)?.extract::<PyDataFrame>()?;
         let query = query.get_item(features.clone())?.extract::<PyDataFrame>()?;
@@ -167,21 +191,110 @@ impl KumoModel {
                 &quantiles,
             )?;
             let mut model = self
+                .engine
                 .model
                 .lock()
                 .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
             let columns = match &mut *model {
                 Inference::Cpu(cpu) => prediction::predict_cpu(cpu, prepared, num_estimators, seed),
-                Inference::Gpu(gpu) => {
-                    self.runtime
-                        .block_on(prediction::predict(gpu, prepared, num_estimators, seed))
-                }
+                Inference::Gpu(gpu) => self.engine.runtime.block_on(prediction::predict(
+                    gpu,
+                    prepared,
+                    num_estimators,
+                    seed,
+                )),
             }?;
             drop(model);
             prediction::to_frame(columns, &quantiles)
                 .map(PyDataFrame)
                 .map_err(scoring::polars_error)
         })
+    }
+
+    /// Fit on reference rows and calibrate on separate labeled rows.
+    #[pyo3(signature = (context, calibration, *, target, features, seed=0, num_estimators=4))]
+    #[allow(clippy::too_many_arguments)]
+    fn fit_reference(
+        &self,
+        py: Python<'_>,
+        context: &Bound<'_, PyAny>,
+        calibration: &Bound<'_, PyAny>,
+        target: &str,
+        features: Vec<String>,
+        seed: u64,
+        num_estimators: usize,
+    ) -> PyResult<reference::KumoReference> {
+        self.require_regression()?;
+        let selected = scoring::selected_columns(target, &features)?;
+        let context = context.get_item(&selected)?.extract::<PyDataFrame>()?;
+        let calibration = calibration.get_item(selected)?.extract::<PyDataFrame>()?;
+        py.detach(|| {
+            reference::KumoReference::fit(
+                Arc::clone(&self.engine),
+                &context.0,
+                &calibration.0,
+                target,
+                features,
+                num_estimators,
+                seed,
+            )
+        })
+    }
+
+    /// Predict class labels and per-class probabilities for query rows.
+    #[pyo3(signature = (context, query, *, target, features, seed=0, num_estimators=4))]
+    #[allow(clippy::too_many_arguments)]
+    fn classify(
+        &self,
+        py: Python<'_>,
+        context: &Bound<'_, PyAny>,
+        query: &Bound<'_, PyAny>,
+        target: &str,
+        features: Vec<String>,
+        seed: u64,
+        num_estimators: usize,
+    ) -> PyResult<PyDataFrame> {
+        if self.task != Task::Classification {
+            return Err(PyValueError::new_err(
+                "classify requires KumoModel(task='classification')",
+            ));
+        }
+        let selected = scoring::selected_columns(target, &features)?;
+        let context = context.get_item(selected)?.extract::<PyDataFrame>()?;
+        let query = query.get_item(&features)?.extract::<PyDataFrame>()?;
+        py.detach(|| {
+            let input =
+                classification::prepare(&context.0, &query.0, target, &features, num_estimators)?;
+            let mut model = self
+                .engine
+                .model
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
+            match &mut *model {
+                Inference::Cpu(cpu) => {
+                    classification::predict_cpu(cpu, input, num_estimators, seed)
+                }
+                Inference::Gpu(gpu) => self.engine.runtime.block_on(classification::predict(
+                    gpu,
+                    input,
+                    num_estimators,
+                    seed,
+                )),
+            }
+            .map(PyDataFrame)
+        })
+    }
+}
+
+impl KumoModel {
+    fn require_regression(&self) -> PyResult<()> {
+        if self.task == Task::Regression {
+            Ok(())
+        } else {
+            Err(PyValueError::new_err(
+                "this method requires KumoModel(task='regression')",
+            ))
+        }
     }
 }
 
@@ -274,5 +387,6 @@ fn load_gpu(_path: PathBuf, _gpu: usize, _kernel_pack: Option<PathBuf>) -> PyRes
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("_embedded_cuda", cfg!(feature = "embedded-cuda"))?;
-    module.add_class::<KumoModel>()
+    module.add_class::<KumoModel>()?;
+    module.add_class::<reference::KumoReference>()
 }

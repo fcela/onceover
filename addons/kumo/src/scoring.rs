@@ -29,9 +29,9 @@ pub(crate) struct Options {
 }
 
 #[derive(Clone, Copy)]
-struct Observation {
-    row: IdxSize,
-    value: f64,
+pub(crate) struct Observation {
+    pub(crate) row: IdxSize,
+    pub(crate) value: f64,
 }
 
 pub(crate) struct Prepared {
@@ -220,7 +220,14 @@ pub(crate) async fn predict(
         .await
         .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
 
-    let scored = query(model, input.query, &input.observed, input.batch_rows).await;
+    let scored = query(
+        model,
+        CONTEXT_ID,
+        input.query,
+        &input.observed,
+        input.batch_rows,
+    )
+    .await;
     let released = model
         .recipe(Operation::Release {
             id: CONTEXT_ID.into(),
@@ -239,23 +246,40 @@ pub(crate) fn predict_cpu(
     let fitted = model
         .fit_recipe(&input.context, options.num_estimators, options.seed)
         .map_err(PyRuntimeError::new_err)?;
-    let (queries, indices) = deduplicate_rows(input.query);
+    let scores = query_cpu(
+        model,
+        &fitted,
+        input.query,
+        &input.observed,
+        input.batch_rows,
+    )?;
+    Ok(calibrate(scores, input.calibration_rows))
+}
+
+pub(crate) fn query_cpu(
+    model: &mut CpuKumo,
+    fitted: &crate::cpu::recipe::FittedContext,
+    rows: Vec<Vec<Cell>>,
+    observed: &[Observation],
+    batch_rows: usize,
+) -> PyResult<Vec<Score>> {
+    let (queries, indices) = deduplicate_rows(rows);
     let mut predictions = Vec::with_capacity(queries.len());
-    for batch in queries.chunks(input.batch_rows) {
+    for batch in queries.chunks(batch_rows) {
         predictions.extend(
             model
-                .query_recipe(&fitted, batch)
+                .query_recipe(fitted, batch)
                 .map_err(PyRuntimeError::new_err)?,
         );
     }
-    let quantiles = input.observed.iter().enumerate().map(|(position, _)| {
+    let quantiles = observed.iter().enumerate().map(|(position, _)| {
         predictions[indices
             .as_ref()
             .map_or(position, |indices| indices[position])]
     });
-    let mut scores = Vec::with_capacity(input.observed.len());
-    append_scores(&mut scores, &input.observed, quantiles)?;
-    Ok(calibrate(scores, input.calibration_rows))
+    let mut scores = Vec::with_capacity(observed.len());
+    append_scores(&mut scores, observed, quantiles)?;
+    Ok(scores)
 }
 
 fn calibrate(mut scores: Vec<Score>, calibration_rows: usize) -> Vec<Score> {
@@ -264,6 +288,16 @@ fn calibrate(mut scores: Vec<Score>, calibration_rows: usize) -> Vec<Score> {
         .map(|score| score.distance)
         .collect::<Vec<_>>();
     calibration.sort_by(f64::total_cmp);
+    apply_calibration(scores, &calibration)
+}
+
+pub(crate) fn calibration_distances(scores: Vec<Score>) -> Vec<f64> {
+    let mut calibration: Vec<_> = scores.into_iter().map(|score| score.distance).collect();
+    calibration.sort_by(f64::total_cmp);
+    calibration
+}
+
+pub(crate) fn apply_calibration(mut scores: Vec<Score>, calibration: &[f64]) -> Vec<Score> {
     for score in &mut scores {
         let more_extreme =
             calibration.len() - calibration.partition_point(|distance| *distance < score.distance);
@@ -277,8 +311,9 @@ fn calibrate(mut scores: Vec<Score>, calibration_rows: usize) -> Vec<Score> {
     scores
 }
 
-async fn query(
+pub(crate) async fn query(
     model: &Tabular,
+    id: &str,
     rows: Vec<Vec<Cell>>,
     observed: &[Observation],
     batch_rows: usize,
@@ -288,7 +323,7 @@ async fn query(
     for batch in observed.chunks(batch_rows) {
         let result = model
             .recipe(Operation::Query {
-                id: CONTEXT_ID.into(),
+                id: id.into(),
                 query: rows.by_ref().take(batch.len()).collect(),
             })
             .await
@@ -361,7 +396,7 @@ impl Hash for FeatureRow<'_> {
 
 // Query rows attend independently to the same fitted context. Repeat the
 // prediction for equal features, keeping each observation for calibration.
-fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Option<Vec<usize>>) {
+pub(crate) fn deduplicate_rows(rows: Vec<Vec<Cell>>) -> (Vec<Vec<Cell>>, Option<Vec<usize>>) {
     let mut seen = HashMap::with_capacity(rows.len());
     let indices: Vec<_> = rows
         .iter()

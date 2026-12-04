@@ -1,5 +1,5 @@
 """In-process Kumo Tabular anomaly scoring for Polars DataFrames."""
 
-from onceover_kumo._native import KumoModel
+from onceover_kumo._native import KumoModel, KumoReference
 
-__all__ = ["KumoModel"]
+__all__ = ["KumoModel", "KumoReference"]

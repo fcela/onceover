@@ -1,4 +1,4 @@
-//! Native CPU inference for NVIDIA's small Kumo Tabular regressor.
+//! Native CPU inference for NVIDIA's small Kumo Tabular model.
 //!
 //! The forward pass follows the NVIDIA SDM and Paddock implementations.
 //! See `licenses/Kumo-NOTICE.md` for source attribution.
@@ -45,8 +45,8 @@ pub(crate) struct Context {
 impl CpuKumo {
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         let config = KumoConfig::read(path).map_err(|err| err.to_string())?;
-        if config.size != "small" || config.task != Task::Regression {
-            return Err("The CPU backend supports Kumo Tabular Small Regression".into());
+        if config.size != "small" {
+            return Err("The CPU backend supports Kumo Tabular Small models".into());
         }
         let tensors = ShardedSafetensors::open_dir(path).map_err(|err| err.to_string())?;
         let weight_bytes = config
@@ -87,12 +87,16 @@ impl CpuKumo {
             .thread_name(|i| format!("kumo-cpu-{i}"))
             .build()
             .map_err(|err| err.to_string())?;
+        let target_weight = take(
+            &mut weights,
+            &format!("icl_block.{}.weight", target_name(&config.task)),
+        );
         Ok(Self {
             config,
             weight_bytes,
             row_embedding,
             context_layers,
-            target_weight: take(&mut weights, "icl_block.y_lin.weight"),
+            target_weight,
             norm: take(&mut weights, "icl_block.norm.weight"),
             head_in: Linear::load(&mut weights, "icl_block.head.0"),
             head_out: Linear::load(&mut weights, "icl_block.head.2"),
@@ -126,8 +130,22 @@ impl CpuKumo {
             ColumnCache::Fit(&mut columns),
         );
         for (row, &label) in features.chunks_exact_mut(self.config.hidden).zip(table.y) {
-            for (value, &weight) in row.iter_mut().zip(&self.target_weight) {
-                *value += label * weight;
+            match &self.config.task {
+                Task::Regression => {
+                    for (value, &weight) in row.iter_mut().zip(&self.target_weight) {
+                        *value += label * weight;
+                    }
+                }
+                Task::Classification => {
+                    let class = label as usize;
+                    let start = class * self.config.hidden;
+                    for (value, &weight) in row
+                        .iter_mut()
+                        .zip(&self.target_weight[start..start + self.config.hidden])
+                    {
+                        *value += weight;
+                    }
+                }
             }
         }
         let mut layers = Vec::with_capacity(self.config.layers);
@@ -209,6 +227,13 @@ impl CpuKumo {
             return Err("Kumo CPU inference produced nonfinite quantiles".into());
         }
         Ok(result)
+    }
+}
+
+fn target_name(task: &Task) -> &'static str {
+    match task {
+        Task::Classification => "y_emb",
+        Task::Regression => "y_lin",
     }
 }
 
@@ -366,6 +391,7 @@ struct RowEmbedding {
     norm: Vec<f32>,
     stages: Vec<EmbeddingStage>,
     width: usize,
+    task: Task,
     inducing_count: usize,
 }
 
@@ -401,10 +427,14 @@ impl RowEmbedding {
             numeric: CellProjection::load(weights, "num"),
             categorical: CellProjection::load(weights, "cat"),
             missing_weight: take(weights, "row_embedding.cell_embedding.nan_lin.weight"),
-            target_weight: take(weights, "row_embedding.y_lin.weight"),
+            target_weight: take(
+                weights,
+                &format!("row_embedding.{}.weight", target_name(&config.task)),
+            ),
             readout: take(weights, "row_embedding.readout_token"),
             norm: take(weights, "row_embedding.norm.weight"),
             width: config.cell,
+            task: config.task.clone(),
             inducing_count: config.inducing,
             stages,
         }
@@ -547,7 +577,13 @@ impl RowEmbedding {
                         .sum::<f32>();
                     *cell = (*cell + bias[channel]) + correction;
                     if let Some(&label) = labels.get(i) {
-                        *cell += label * self.target_weight[channel];
+                        match &self.task {
+                            Task::Regression => *cell += label * self.target_weight[channel],
+                            Task::Classification => {
+                                let class = label as usize;
+                                *cell += self.target_weight[class * width + channel];
+                            }
+                        }
                     }
                 }
             }
