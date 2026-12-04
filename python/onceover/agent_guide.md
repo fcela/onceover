@@ -27,7 +27,7 @@ entity fingerprints.
 Hint keys: `time`, `ordered_axis`, `level_order`, `order_by`, `no_gaps`, `cadence`, `dimensions`, `measures`, `weights`, `roles`, `hierarchies`, `exclude_columns`, `labels`, `contrast`, `gloss`, `units`, `event`, `entity`, `trajectory_entities`, `trajectory_aggregation`, `recorded_after`, `purpose`, `questions`.
 
 **Peer hierarchies.** Review `infer_spec()` and pass accepted
-`hierarchy_candidates` as hints.
+`hierarchy_candidates` in `hints`:
 
 ```python
 spec = onceover.infer_spec(df, hints={"entity": "host"})
@@ -38,9 +38,7 @@ report = onceover.profile(
 )
 ```
 
-Fingerprints chooses the smallest supported peer pool. Read
-`peer_group` in `misfits` or `entity_shifts`, and `population_shifts`
-for shared changes.
+Read `peer_group` in `misfits`/`entity_shifts`, and `population_shifts`.
 
 ## 2. The call and the budgets
 
@@ -65,23 +63,13 @@ Findings carry `claim`, `subject`, `evidence[0]` (`metrics`, `basis`).
 `report.coverage` (dict by pass) states what ran, skipped, or capped;
 silence only speaks for work that ran.
 
-`report.verify(df)` returns a DataFrame recounting checkable findings;
-`report.rows(id, df)` extracts supporting rows.
-`report.to_json(max_chars=..., compact=True)` gives compact JSON.
-`profile_many({...})` checks foreign keys across tables.
-`detectors=["partition_scagnostics"]` adds group shapes; standalone
-`partition_scagnostics(df)` returns a `dict`.
-`detectors=["distribution_slices"]` finds and confirms distribution shifts.
-`detectors=["trajectory_slices"]` compares numeric histories across the full eligible panel.
-`trajectory_entities` lists grain keys (one list of columns per grain).
-`trajectory_aggregation` maps measures to `"sum"` or `"mean"` for repeated cells.
-`report.diff(other)` compares runs; `report.to_checks()` exports
-constraints; `report.to_html()` (`html` extra) renders HTML.
+`report.verify(df)` recounts checkable findings; `report.rows(id, df)` extracts supporting rows.
+`report.to_json(max_chars=..., compact=True)` returns compact JSON; `profile_many({...})` finds cross-table foreign keys.
+On-request slices: `partition_scagnostics` (standalone `partition_scagnostics(df)` returns a `dict`), `distribution_slices`, and `trajectory_slices` (with `trajectory_entities` grains and `trajectory_aggregation` `"sum"`/`"mean"`).
+`report.diff(other)` compares runs; `report.to_checks()` exports constraints; `report.to_html()` (`html` extra) renders HTML.
 
 ## 4. Detector selection
 
-The default set runs 31 of 49 registered detectors.
-Use `detectors=[...]` to focus a run or `onceover.ALL_DETECTORS` for all. `entity_fingerprints`
-compares entity mixes by rows or weights along an axis.
+The default set runs 31 of 49 registered detectors; use `detectors=[...]` or `onceover.ALL_DETECTORS`. `entity_fingerprints` compares entity mixes by rows or weights along an axis.
 
-Install `onceover[kumo]` for `onceover.KumoModel()`.
+With `onceover[kumo]`, `onceover.KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `fitted.sensitivity`, `fitted.intervene`, and `discover_causal_graph`.

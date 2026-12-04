@@ -227,11 +227,18 @@ columns, with planted relationships beyond column 64; the
 documents 200,000 × 200 profiling in 17.2s at 1.05 GiB peak RSS on 2 threads
 alongside the precision gate reductions.
 
-## Kumo anomaly scoring
+## Kumo tabular inference and causal discovery
 
-Install [`onceover[kumo]`](addons/kumo/README.md) to score unusual numeric
-values in context with `onceover.KumoModel()`. A native Rust extension
-runs the embedded Kumo engine inside the Python process.
+Install [`onceover[kumo]`](addons/kumo/README.md) to run embedded Kumo Tabular
+inference inside your Python process with `onceover.KumoModel()` (native Metal,
+CUDA, or Rust CPU backend): conditional numeric anomaly scoring (`anomalies`,
+`fit_reference`), quantile regression (`predict`, reusable `fit`),
+classification (`task="classification"`, `classify`), experimental-design model
+inspection (`fitted.sensitivity`, `fitted.intervene`), and five-stage
+observational causal graph discovery (`discover_causal_graph`). See the
+[Kumo causal discovery methodology](docs/book/methodology/kumo_causal_discovery.ipynb),
+[causal case studies](docs/book/case_studies/kumo_causal_cases.ipynb), and
+[invoice anomaly case study](docs/book/case_studies/kumo_invoice_anomalies.ipynb).
 
 ## Rust and development
 

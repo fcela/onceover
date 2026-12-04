@@ -1,5 +1,6 @@
 //! Native Python bindings for Kumo prediction and conditional anomaly scoring with Paddock.
 
+mod causal;
 mod classification;
 mod cpu;
 mod fitted;
@@ -18,21 +19,100 @@ use pyo3_polars::PyDataFrame;
 use tokio::runtime::{Builder, Runtime};
 
 #[pyclass(module = "onceover_kumo")]
-struct KumoModel {
-    engine: Arc<Engine>,
-    device: &'static str,
-    task: Task,
+pub(crate) struct KumoModel {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) device: &'static str,
+    pub(crate) task: Task,
 }
 
-struct Engine {
+pub(crate) struct Engine {
     // Serialize work across one model and all its fitted references.
-    model: Mutex<Inference>,
-    runtime: Runtime,
+    pub(crate) model: Mutex<Inference>,
+    pub(crate) runtime: Runtime,
 }
 
-enum Inference {
+pub(crate) enum Inference {
     Cpu(Box<cpu::CpuKumo>),
     Gpu(Tabular),
+}
+
+impl Engine {
+    pub(crate) fn predict_regression(
+        &self,
+        context: paddock_models::kumo::recipe::RawTable,
+        query: Vec<Vec<paddock_models::kumo::recipe::Cell>>,
+        levels: Vec<usize>,
+        num_estimators: usize,
+        seed: u64,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        if query.is_empty() {
+            return Ok(vec![Vec::new(); levels.len() + 1]);
+        }
+        let n_feats = context.categorical.len().max(1);
+        let n_ctx = context.context.len();
+        let cell_row_limit = prediction::MAX_CELLS / n_feats;
+        let batch_rows = prediction::MAX_QUERY.min(cell_row_limit.saturating_sub(n_ctx));
+        if batch_rows == 0 {
+            return Err(PyValueError::new_err(
+                "context leaves no room for query rows",
+            ));
+        }
+        let prepared = prediction::Prepared {
+            context,
+            query,
+            batch_rows,
+            levels,
+        };
+        let mut model = self
+            .model
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
+        match &mut *model {
+            Inference::Cpu(cpu) => prediction::predict_cpu(cpu, prepared, num_estimators, seed),
+            Inference::Gpu(gpu) => {
+                self.runtime
+                    .block_on(prediction::predict(gpu, prepared, num_estimators, seed))
+            }
+        }
+    }
+
+    pub(crate) fn predict_classification(
+        &self,
+        context: paddock_models::kumo::recipe::RawTable,
+        query: Vec<Vec<paddock_models::kumo::recipe::Cell>>,
+        num_estimators: usize,
+        seed: u64,
+    ) -> PyResult<(Vec<String>, Vec<Vec<f64>>)> {
+        let n_feats = context.categorical.len().max(1);
+        let n_ctx = context.context.len();
+        let cell_row_limit = prediction::MAX_CELLS / n_feats;
+        let batch_rows = prediction::MAX_QUERY.min(cell_row_limit.saturating_sub(n_ctx));
+        if batch_rows == 0 {
+            return Err(PyValueError::new_err(
+                "context leaves no room for query rows",
+            ));
+        }
+        let prepared = classification::Prepared {
+            context,
+            query,
+            batch_rows,
+        };
+        let mut model = self
+            .model
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("Kumo model lock was poisoned"))?;
+        match &mut *model {
+            Inference::Cpu(cpu) => {
+                classification::predict_cpu_raw(cpu, prepared, num_estimators, seed)
+            }
+            Inference::Gpu(gpu) => self.runtime.block_on(classification::predict_raw(
+                gpu,
+                prepared,
+                num_estimators,
+                seed,
+            )),
+        }
+    }
 }
 
 #[pymethods]
@@ -107,6 +187,14 @@ impl KumoModel {
     #[getter]
     fn device(&self) -> &'static str {
         self.device
+    }
+
+    #[getter]
+    fn task(&self) -> &'static str {
+        match self.task {
+            Task::Regression => "regression",
+            Task::Classification => "classification",
+        }
     }
 
     /// Rank held-out rows by how far the observed target exceeds its predicted interval.
@@ -312,10 +400,78 @@ impl KumoModel {
             .map(PyDataFrame)
         })
     }
+    /// Discover a candidate causal graph from observational data using Kumo
+    /// experimental-design screening, on-manifold conditional independence
+    /// pruning, conservative v-structure orientation, and residual asymmetry.
+    #[pyo3(signature = (
+        df,
+        columns=None,
+        *,
+        classifier=None,
+        target=None,
+        temporal_order=None,
+        forbidden_edges=None,
+        required_edges=None,
+        num_estimators=2,
+        max_rows=768,
+        seed=0,
+        alpha_ci=0.01,
+        min_skill=0.02,
+        alpha_orient=0.01,
+        max_cond_size=2,
+        oat_baselines=24,
+        oat_grid=7,
+        compute_mechanisms=true,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn discover_causal_graph(
+        &self,
+        py: Python<'_>,
+        df: &Bound<'_, PyAny>,
+        columns: Option<Vec<String>>,
+        classifier: Option<PyRef<'_, KumoModel>>,
+        target: Option<String>,
+        temporal_order: Option<&Bound<'_, PyAny>>,
+        forbidden_edges: Option<Vec<(String, String)>>,
+        required_edges: Option<Vec<(String, String)>>,
+        num_estimators: usize,
+        max_rows: usize,
+        seed: u64,
+        alpha_ci: f64,
+        min_skill: f64,
+        alpha_orient: f64,
+        max_cond_size: usize,
+        oat_baselines: usize,
+        oat_grid: usize,
+        compute_mechanisms: bool,
+    ) -> PyResult<causal::CausalGraph> {
+        self.require_regression()?;
+        causal::discover_causal_graph_impl(
+            self,
+            py,
+            df,
+            columns,
+            classifier.as_deref(),
+            target,
+            temporal_order,
+            forbidden_edges,
+            required_edges,
+            num_estimators,
+            max_rows,
+            seed,
+            alpha_ci,
+            min_skill,
+            alpha_orient,
+            max_cond_size,
+            oat_baselines,
+            oat_grid,
+            compute_mechanisms,
+        )
+    }
 }
 
 impl KumoModel {
-    fn require_regression(&self) -> PyResult<()> {
+    pub(crate) fn require_regression(&self) -> PyResult<()> {
         if self.task == Task::Regression {
             Ok(())
         } else {
@@ -417,5 +573,15 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("_embedded_cuda", cfg!(feature = "embedded-cuda"))?;
     module.add_class::<KumoModel>()?;
     module.add_class::<fitted::KumoFitted>()?;
-    module.add_class::<reference::KumoReference>()
+    module.add_class::<reference::KumoReference>()?;
+    module.add_class::<causal::CausalGraph>()?;
+    module.add_class::<causal::SensitivityReport>()?;
+    module.add_function(wrap_pyfunction!(causal::discover_causal_graph, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::inspect_fitted, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::intervene_fitted, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::_hsic_rbf_gamma, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::_crps_quantiles, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::_paired_t_sf, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::_spearman_corr, module)?)?;
+    Ok(())
 }

@@ -16,9 +16,9 @@ const MAX_CELLS: usize = 131_072;
 const CONTEXT_ID: &str = "onceover-classification";
 
 pub(crate) struct Prepared {
-    context: RawTable,
-    query: Vec<Vec<Cell>>,
-    batch_rows: usize,
+    pub(crate) context: RawTable,
+    pub(crate) query: Vec<Vec<Cell>>,
+    pub(crate) batch_rows: usize,
 }
 
 pub(crate) fn prepare(
@@ -117,12 +117,12 @@ pub(crate) fn prepare(
     })
 }
 
-pub(crate) async fn predict(
+pub(crate) async fn predict_raw(
     model: &Tabular,
     input: Prepared,
     num_estimators: usize,
     seed: u64,
-) -> PyResult<DataFrame> {
+) -> PyResult<(Vec<String>, Vec<Vec<f64>>)> {
     let fit = model
         .recipe(Operation::Fit {
             id: CONTEXT_ID.into(),
@@ -146,7 +146,18 @@ pub(crate) async fn predict(
             "Kumo returned no classification labels",
         ));
     }
-    to_frame(predicted, &classes).map_err(polars_error)
+    let labels = extract_labels(&classes).map_err(polars_error)?;
+    Ok((labels, predicted))
+}
+
+pub(crate) async fn predict(
+    model: &Tabular,
+    input: Prepared,
+    num_estimators: usize,
+    seed: u64,
+) -> PyResult<DataFrame> {
+    let (labels, predicted) = predict_raw(model, input, num_estimators, seed).await?;
+    to_frame_from_labels(predicted, labels).map_err(polars_error)
 }
 
 async fn query(
@@ -179,12 +190,12 @@ async fn query(
     Ok(probabilities)
 }
 
-pub(crate) fn predict_cpu(
+pub(crate) fn predict_cpu_raw(
     model: &mut CpuKumo,
     input: Prepared,
     num_estimators: usize,
     seed: u64,
-) -> PyResult<DataFrame> {
+) -> PyResult<(Vec<String>, Vec<Vec<f64>>)> {
     let fitted = model
         .fit_recipe(&input.context, num_estimators, seed)
         .map_err(PyRuntimeError::new_err)?;
@@ -204,11 +215,21 @@ pub(crate) fn predict_cpu(
             .map_err(PyRuntimeError::new_err)?;
         append_logits(&mut probabilities, &logits, batch.len(), classes.len())?;
     }
-    to_frame(
+    let labels = extract_labels(classes).map_err(polars_error)?;
+    Ok((
+        labels,
         crate::prediction::restore_query_order(probabilities, indices),
-        classes,
-    )
-    .map_err(polars_error)
+    ))
+}
+
+pub(crate) fn predict_cpu(
+    model: &mut CpuKumo,
+    input: Prepared,
+    num_estimators: usize,
+    seed: u64,
+) -> PyResult<DataFrame> {
+    let (labels, probabilities) = predict_cpu_raw(model, input, num_estimators, seed)?;
+    to_frame_from_labels(probabilities, labels).map_err(polars_error)
 }
 
 fn append_logits(
@@ -244,8 +265,8 @@ fn append_logits(
     Ok(())
 }
 
-fn to_frame(columns: Vec<Vec<f64>>, classes: &[Cell]) -> PolarsResult<DataFrame> {
-    let labels = classes
+fn extract_labels(classes: &[Cell]) -> PolarsResult<Vec<String>> {
+    classes
         .iter()
         .map(|class| match class {
             Cell::Text(value) => Ok(value.clone()),
@@ -253,7 +274,10 @@ fn to_frame(columns: Vec<Vec<f64>>, classes: &[Cell]) -> PolarsResult<DataFrame>
                 "classification labels must be strings".into(),
             )),
         })
-        .collect::<PolarsResult<Vec<_>>>()?;
+        .collect()
+}
+
+fn to_frame_from_labels(columns: Vec<Vec<f64>>, labels: Vec<String>) -> PolarsResult<DataFrame> {
     let rows = columns.first().map_or(0, Vec::len);
     let predicted = (0..rows)
         .map(|row| {

@@ -11,6 +11,8 @@
 - [Entity fingerprints](docs/book/methodology/entity_fingerprints.ipynb): compare entity mixes over categorical dimensions and pairs, with row counts or declared weights, and look for changes along an axis.
 - [Detector selection](docs/book/usage/capabilities.ipynb): use `onceover.RECOMMENDED_DETECTORS` for the default IDs, supply your own `detectors` list, or select `onceover.ALL_DETECTORS` explicitly.
 - [Partitioned scatterplot diagnostics](docs/book/usage/find_partitioned_shapes.ipynb): select `detectors=["partition_scagnostics"]` for held-out partition findings in a profile. Call `onceover.partition_scagnostics(df)` for explicit pairs, context columns, or metrics.
+- [Trajectory slices](docs/book/methodology/trajectory_slices.ipynb): request `detectors=["trajectory_slices"]` on panel tables to find entity-level rules where whole numeric trajectories differ, with `trajectory_entities` and `trajectory_aggregation` hints.
+- [Kumo inference and causal discovery](addons/kumo/README.md): install `onceover[kumo]` for `onceover.KumoModel()` — conditional anomaly scoring (`anomalies`, `fit_reference`), quantile prediction (`predict`, `fit`), classification (`classify`), experimental-design inspection (`fitted.sensitivity`, `fitted.intervene`), and five-stage causal graph discovery (`discover_causal_graph`, [methodology](docs/book/methodology/kumo_causal_discovery.ipynb), [case studies](docs/book/case_studies/kumo_causal_cases.ipynb)).
 - [Reading a report](docs/reading-a-report.md): a worked walkthrough on a real table.
 - [Capability manifest](docs/capability-manifest.json): detectors, the categories each produces, and what each requires — generated from the library itself by `scripts/capability_manifest.py`.
 

@@ -1,0 +1,528 @@
+//! Pure-Rust causal discovery and experimental-design inspection with thin PyO3 bindings.
+
+pub(crate) mod discovery;
+pub(crate) mod doe;
+pub(crate) mod graph;
+pub(crate) mod stats;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use paddock_models::kumo::Task;
+use polars::prelude::DataFrame;
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyBytes, PyMapping, PyString};
+use pyo3_polars::PyDataFrame;
+
+use crate::KumoModel;
+use crate::causal::discovery::{CausalOptions, KumoEngineOracle, run_causal_discovery_polars};
+use crate::causal::doe::{
+    DEFAULT_INTERVENE_PROBS, DEFAULT_OAT_PROBS, InterventionFactor, InterventionValue,
+    inspect_fitted_frame, intervene_fitted_frame,
+};
+use crate::causal::graph::{CausalGraphData, SensitivityReportData};
+use crate::fitted::KumoFitted;
+use crate::scoring::polars_error;
+
+/// Result of a one-at-a-time (OAT) / ICE experimental design on a fitted Kumo model.
+#[pyclass(module = "onceover_kumo")]
+pub(crate) struct SensitivityReport {
+    inner: SensitivityReportData,
+}
+
+#[pymethods]
+impl SensitivityReport {
+    #[getter]
+    fn target(&self) -> &str {
+        &self.inner.target
+    }
+
+    #[getter]
+    fn baseline_rows(&self) -> usize {
+        self.inner.baseline_rows
+    }
+
+    #[getter]
+    fn summary(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .summary_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn curves(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .curves_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    fn to_digest(&self) -> String {
+        self.inner.to_digest()
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_digest()
+    }
+}
+
+/// Candidate causal graph and experimental-design diagnostics extracted from Kumo.
+#[pyclass(module = "onceover_kumo")]
+pub(crate) struct CausalGraph {
+    inner: CausalGraphData,
+}
+
+#[pymethods]
+impl CausalGraph {
+    #[getter]
+    fn edges(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .edges_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn nodes(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .nodes_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn sensitivity(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .sensitivity_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn pruned_edges(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .pruned_edges_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn response_curves(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .response_curves_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let json = serde_json::to_string(&self.inner.coverage)
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+        py.import("json")?.call_method1("loads", (json,))
+    }
+
+    fn directed_edges(&self) -> Vec<(String, String)> {
+        self.inner.directed_edges()
+    }
+
+    fn undirected_edges(&self) -> Vec<(String, String)> {
+        self.inner.undirected_edges()
+    }
+
+    fn parents(&self, node: &str) -> Vec<String> {
+        self.inner.parents(node)
+    }
+
+    fn children(&self, node: &str) -> Vec<String> {
+        self.inner.children(node)
+    }
+
+    fn undirected_neighbors(&self, node: &str) -> Vec<String> {
+        self.inner.undirected_neighbors(node)
+    }
+
+    fn neighbors(&self, node: &str) -> Vec<String> {
+        self.inner.neighbors(node)
+    }
+
+    fn ancestors(&self, node: &str) -> HashSet<String> {
+        self.inner.ancestors(node).into_iter().collect()
+    }
+
+    fn descendants(&self, node: &str) -> HashSet<String> {
+        self.inner.descendants(node).into_iter().collect()
+    }
+
+    fn markov_blanket(&self, node: &str) -> HashSet<String> {
+        self.inner.markov_blanket(node).into_iter().collect()
+    }
+
+    fn adjacency_matrix(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .adjacency_matrix()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    fn to_dot(&self) -> String {
+        self.inner.to_dot()
+    }
+
+    fn to_mermaid(&self) -> String {
+        self.inner.to_mermaid()
+    }
+
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let json = self.inner.to_json(false).map_err(PyRuntimeError::new_err)?;
+        py.import("json")?.call_method1("loads", (json,))
+    }
+
+    #[pyo3(signature = (*, indent=Some(2)))]
+    fn to_json(&self, indent: Option<usize>) -> PyResult<String> {
+        match indent {
+            None => self.inner.to_json(false).map_err(PyRuntimeError::new_err),
+            Some(2) => self.inner.to_json(true).map_err(PyRuntimeError::new_err),
+            Some(n) => {
+                use serde::Serialize;
+                let spaces = vec![b' '; n];
+                let formatter = serde_json::ser::PrettyFormatter::with_indent(&spaces);
+                let mut buf = Vec::new();
+                let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
+                #[derive(Serialize)]
+                struct Payload<'a> {
+                    edges: &'a [graph::EdgeRecord],
+                    nodes: &'a [graph::NodeRecord],
+                    pruned_edges: &'a [graph::PrunedEdgeRecord],
+                    sensitivity: &'a [graph::SensitivityEdgeRecord],
+                    coverage: &'a graph::CausalCoverage,
+                }
+                let payload = Payload {
+                    edges: &self.inner.edges,
+                    nodes: &self.inner.nodes,
+                    pruned_edges: &self.inner.pruned_edges,
+                    sensitivity: &self.inner.sensitivity,
+                    coverage: &self.inner.coverage,
+                };
+                payload
+                    .serialize(&mut ser)
+                    .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+                String::from_utf8(buf).map_err(|err| PyRuntimeError::new_err(err.to_string()))
+            }
+        }
+    }
+
+    fn to_digest(&self) -> String {
+        self.inner.to_digest()
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_digest()
+    }
+
+    fn _repr_markdown_(&self) -> String {
+        format!("```text\n{}\n```", self.inner.to_digest())
+    }
+}
+
+pub(crate) fn inspect_fitted_impl(
+    fitted: &KumoFitted,
+    py: Python<'_>,
+    baseline: &Bound<'_, PyAny>,
+    context: Option<&Bound<'_, PyAny>>,
+    grid_size: usize,
+    quantiles: Option<Vec<f64>>,
+) -> PyResult<SensitivityReport> {
+    let base_df = extract_dataframe(baseline, "baseline")?;
+    let ctx_df = match context {
+        Some(obj) => Some(extract_dataframe(obj, "context")?),
+        None => None,
+    };
+    let probs = quantiles.unwrap_or_else(|| DEFAULT_OAT_PROBS.to_vec());
+    let data =
+        py.detach(|| inspect_fitted_frame(fitted, &base_df, ctx_df.as_ref(), grid_size, &probs))?;
+    Ok(SensitivityReport { inner: data })
+}
+
+pub(crate) fn intervene_fitted_impl(
+    fitted: &KumoFitted,
+    py: Python<'_>,
+    baseline: &Bound<'_, PyAny>,
+    interventions: &Bound<'_, PyAny>,
+    quantiles: Option<Vec<f64>>,
+) -> PyResult<PyDataFrame> {
+    let base_df = extract_dataframe(baseline, "baseline")?;
+    let factors = extract_interventions(interventions)?;
+    let probs = quantiles.unwrap_or_else(|| DEFAULT_INTERVENE_PROBS.to_vec());
+    let df = py.detach(|| intervene_fitted_frame(fitted, &base_df, factors, &probs))?;
+    Ok(PyDataFrame(df))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn discover_causal_graph_impl(
+    model: &KumoModel,
+    py: Python<'_>,
+    df: &Bound<'_, PyAny>,
+    columns: Option<Vec<String>>,
+    classifier: Option<&KumoModel>,
+    target: Option<String>,
+    temporal_order: Option<&Bound<'_, PyAny>>,
+    forbidden_edges: Option<Vec<(String, String)>>,
+    required_edges: Option<Vec<(String, String)>>,
+    num_estimators: usize,
+    max_rows: usize,
+    seed: u64,
+    alpha_ci: f64,
+    min_skill: f64,
+    alpha_orient: f64,
+    max_cond_size: usize,
+    oat_baselines: usize,
+    oat_grid: usize,
+    compute_mechanisms: bool,
+) -> PyResult<CausalGraph> {
+    model.require_regression()?;
+    if let Some(clf) = classifier
+        && clf.task != Task::Classification
+    {
+        return Err(PyValueError::new_err(
+            "classifier must be KumoModel(task='classification')",
+        ));
+    }
+    let frame = extract_dataframe(df, "df")?;
+    let parsed_temporal = extract_temporal_order(temporal_order)?;
+    let options = CausalOptions {
+        columns,
+        target,
+        temporal_order: parsed_temporal,
+        forbidden_edges: forbidden_edges.unwrap_or_default(),
+        required_edges: required_edges.unwrap_or_default(),
+        num_estimators,
+        max_rows,
+        seed,
+        alpha_ci,
+        min_skill,
+        alpha_orient,
+        max_cond_size,
+        oat_baselines,
+        oat_grid,
+        compute_mechanisms,
+    };
+
+    let reg_engine = Arc::clone(&model.engine);
+    let clf_engine = classifier.map(|c| Arc::clone(&c.engine));
+    let device = model.device;
+    let data = py.detach(move || {
+        let oracle = KumoEngineOracle {
+            regressor: &reg_engine,
+            classifier: clf_engine.as_deref(),
+            device,
+        };
+        run_causal_discovery_polars(&oracle, &frame, options)
+    })?;
+    Ok(CausalGraph { inner: data })
+}
+
+/// Standalone function wrapper for `KumoFitted.sensitivity(...)`.
+#[pyfunction]
+#[pyo3(signature = (fitted, baseline, *, context=None, grid_size=7, quantiles=None))]
+pub(crate) fn inspect_fitted(
+    py: Python<'_>,
+    fitted: PyRef<'_, KumoFitted>,
+    baseline: &Bound<'_, PyAny>,
+    context: Option<&Bound<'_, PyAny>>,
+    grid_size: usize,
+    quantiles: Option<Vec<f64>>,
+) -> PyResult<SensitivityReport> {
+    inspect_fitted_impl(&fitted, py, baseline, context, grid_size, quantiles)
+}
+
+/// Standalone function wrapper for `KumoFitted.intervene(...)`.
+#[pyfunction]
+#[pyo3(signature = (fitted, baseline, interventions, *, quantiles=None))]
+pub(crate) fn intervene_fitted(
+    py: Python<'_>,
+    fitted: PyRef<'_, KumoFitted>,
+    baseline: &Bound<'_, PyAny>,
+    interventions: &Bound<'_, PyAny>,
+    quantiles: Option<Vec<f64>>,
+) -> PyResult<PyDataFrame> {
+    intervene_fitted_impl(&fitted, py, baseline, interventions, quantiles)
+}
+
+/// Standalone function wrapper for `KumoModel.discover_causal_graph(...)`.
+#[pyfunction]
+#[pyo3(signature = (
+    model,
+    df,
+    columns=None,
+    *,
+    classifier=None,
+    target=None,
+    temporal_order=None,
+    forbidden_edges=None,
+    required_edges=None,
+    num_estimators=2,
+    max_rows=768,
+    seed=0,
+    alpha_ci=0.01,
+    min_skill=0.02,
+    alpha_orient=0.01,
+    max_cond_size=2,
+    oat_baselines=24,
+    oat_grid=7,
+    compute_mechanisms=true,
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn discover_causal_graph(
+    py: Python<'_>,
+    model: PyRef<'_, KumoModel>,
+    df: &Bound<'_, PyAny>,
+    columns: Option<Vec<String>>,
+    classifier: Option<PyRef<'_, KumoModel>>,
+    target: Option<String>,
+    temporal_order: Option<&Bound<'_, PyAny>>,
+    forbidden_edges: Option<Vec<(String, String)>>,
+    required_edges: Option<Vec<(String, String)>>,
+    num_estimators: usize,
+    max_rows: usize,
+    seed: u64,
+    alpha_ci: f64,
+    min_skill: f64,
+    alpha_orient: f64,
+    max_cond_size: usize,
+    oat_baselines: usize,
+    oat_grid: usize,
+    compute_mechanisms: bool,
+) -> PyResult<CausalGraph> {
+    discover_causal_graph_impl(
+        &model,
+        py,
+        df,
+        columns,
+        classifier.as_deref(),
+        target,
+        temporal_order,
+        forbidden_edges,
+        required_edges,
+        num_estimators,
+        max_rows,
+        seed,
+        alpha_ci,
+        min_skill,
+        alpha_orient,
+        max_cond_size,
+        oat_baselines,
+        oat_grid,
+        compute_mechanisms,
+    )
+}
+
+/// Native RBF-HSIC statistic and Gretton–Gamma p-value.
+#[pyfunction]
+pub(crate) fn _hsic_rbf_gamma(x: Vec<f64>, y: Vec<f64>) -> (f64, f64) {
+    stats::hsic_rbf_gamma(&x, &y)
+}
+
+/// Native per-row CRPS from observed targets and quantile columns.
+#[pyfunction]
+pub(crate) fn _crps_quantiles(y: Vec<f64>, quantiles: Vec<Vec<f64>>, probs: Vec<f64>) -> Vec<f64> {
+    stats::crps_quantiles(&y, &quantiles, &probs)
+}
+
+/// Native one-sided paired Student-t test of mean(deltas) > 0.
+#[pyfunction]
+pub(crate) fn _paired_t_sf(deltas: Vec<f64>) -> (f64, f64, f64) {
+    stats::paired_t_sf(&deltas)
+}
+
+/// Native tie-aware Spearman rank correlation.
+#[pyfunction]
+pub(crate) fn _spearman_corr(x: Vec<f64>, y: Vec<f64>) -> f64 {
+    stats::spearman_corr(&x, &y)
+}
+
+fn extract_dataframe(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<DataFrame> {
+    obj.extract::<PyDataFrame>()
+        .map(|df| df.0)
+        .map_err(|_| PyTypeError::new_err(format!("{name} must be a polars.DataFrame")))
+}
+
+fn extract_temporal_order(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<Vec<String>>>> {
+    let Some(seq) = obj else {
+        return Ok(None);
+    };
+    if seq.is_instance_of::<PyString>() || seq.is_instance_of::<PyBytes>() {
+        return Err(PyValueError::new_err(
+            "temporal_order must be a sequence of column names or column-name groups",
+        ));
+    }
+    let mut tiers = Vec::new();
+    for item in seq.try_iter()? {
+        let item = item?;
+        if let Ok(col) = item.extract::<String>() {
+            tiers.push(vec![col]);
+        } else {
+            let mut group = Vec::new();
+            for sub in item.try_iter()? {
+                group.push(sub?.extract::<String>()?);
+            }
+            tiers.push(group);
+        }
+    }
+    Ok(Some(tiers))
+}
+
+fn extract_interventions(obj: &Bound<'_, PyAny>) -> PyResult<Vec<InterventionFactor>> {
+    let mapping = obj.cast::<PyMapping>().map_err(|_| {
+        PyValueError::new_err("interventions must be a non-empty mapping of feature -> values")
+    })?;
+    let items = mapping.items()?;
+    if items.is_empty() {
+        return Err(PyValueError::new_err(
+            "interventions must be a non-empty mapping of feature -> values",
+        ));
+    }
+    let mut factors = Vec::with_capacity(items.len());
+    for pair in items.iter() {
+        let (name, raw_vals): (String, Bound<'_, PyAny>) = pair.extract()?;
+        let values = if raw_vals.is_instance_of::<PyString>()
+            || raw_vals.is_instance_of::<PyBytes>()
+            || raw_vals.try_iter().is_err()
+        {
+            vec![extract_intervention_value(&raw_vals)?]
+        } else {
+            let mut vals = Vec::new();
+            for elem in raw_vals.try_iter()? {
+                vals.push(extract_intervention_value(&elem?)?);
+            }
+            vals
+        };
+        if values.is_empty() {
+            return Err(PyValueError::new_err(format!(
+                "interventions[{name:?}] must not be empty"
+            )));
+        }
+        factors.push(InterventionFactor { name, values });
+    }
+    Ok(factors)
+}
+
+fn extract_intervention_value(val: &Bound<'_, PyAny>) -> PyResult<InterventionValue> {
+    if val.is_none() {
+        return Ok(InterventionValue::Null);
+    }
+    if val.is_instance_of::<PyBool>() {
+        return Ok(InterventionValue::Bool(val.extract::<bool>()?));
+    }
+    if let Ok(i) = val.extract::<i64>() {
+        return Ok(InterventionValue::Int(i));
+    }
+    if let Ok(f) = val.extract::<f64>() {
+        return Ok(InterventionValue::Float(f));
+    }
+    if let Ok(s) = val.extract::<String>() {
+        return Ok(InterventionValue::Str(s));
+    }
+    Ok(InterventionValue::Str(val.str()?.to_string()))
+}

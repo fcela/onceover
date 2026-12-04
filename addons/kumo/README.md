@@ -135,6 +135,45 @@ The result preserves query order and returns `predicted_label` plus a
 Boolean, categorical, and enum targets are accepted and returned as class
 labels in string form. Context rows with null targets are omitted.
 
+## Inspect fitted models and discover causal graphs
+
+Use experimental design on a fitted Kumo context (`fitted.sensitivity` and
+`fitted.intervene`) or run the full five-stage causal discovery procedure
+(`model.discover_causal_graph`) to extract a candidate causal graph from
+observational data:
+
+```python
+model = onceover.KumoModel()
+graph = model.discover_causal_graph(df)
+print(graph.to_digest())
+print(graph.edges)
+print(graph.to_mermaid())
+```
+
+To inspect one fitted regression model directly without refitting:
+
+```python
+with model.fit(train, target="y", features=["x1", "x2", "x3"]) as fitted:
+    report = fitted.sensitivity(baseline, context=train)
+    doe = fitted.intervene(baseline, {"x1": [-1.0, 0.0, 1.0], "x2": ["low", "high"]})
+```
+
+`discover_causal_graph` screens a sparse candidate Markov blanket using
+one-at-a-time (OAT) / ICE experimental design calibrated against synthetic
+shadow null columns, prunes indirect and collider-induced edges with
+on-manifold conditional independence tests over Kumo's strictly proper
+scoring rules (CRPS for numeric targets, log-loss for categorical targets
+when `classifier=KumoModel(task="classification")` is passed), applies
+optional domain priors (`temporal_order`, `forbidden_edges`,
+`required_edges`), confirms colliders via Conservative PC (CPC) and Meek's
+rules (R1–R4), and orients identifiable remaining edges using cross-fitted
+Kumo additive-noise and location-scale residual independence (RBF-HSIC).
+Observationally equivalent edges (such as linear-Gaussian pairs without
+priors) and edges with mutually dependent residuals (possible latent
+confounders) are left undirected rather than guessed. Results are
+observational causal hypotheses and should be verified with domain
+knowledge or intervention.
+
 ## What the result measures
 
 The seed determines a uniform sample and split of eligible row positions.

@@ -246,12 +246,17 @@ worked examples.
   before acting on it; the evidence metrics state exactly what
   was measured, on how many rows.
 
-## Kumo anomaly scoring
+## Kumo tabular inference and causal discovery
 
 Install [`onceover[kumo]`](addons/kumo/README.md) to use `onceover.KumoModel`
-for conditional numeric anomaly scores. The result
-is a ranked Polars DataFrame with held-out row positions and prediction
-intervals.
+for in-process Kumo Tabular inference (Metal, CUDA, or native Rust CPU):
+
+- `model.anomalies(df, target=..., features=...)` — conditional numeric anomaly scores ranked with held-out row positions and conformal prediction intervals.
+- `model.predict(context, query, target=..., features=..., quantiles=...)` and reusable `with model.fit(...) as fitted:` — full quantile distribution forecasts (`mean` + requested `q<level>` columns).
+- `with model.fit_reference(context, calibration, ...) as ref:` — fixed-calibration anomaly scoring across incoming batches (`ref.score(batch)`).
+- `KumoModel(task="classification").classify(context, query, ...)` — class labels and `probability::<label>` columns.
+- `fitted.sensitivity(baseline, ...)` and `fitted.intervene(baseline, {...})` — one-at-a-time (OAT) / ICE sensitivity screening and multi-factor interventional experimental designs on a fitted context.
+- `model.discover_causal_graph(df, ...)` — five-stage observational causal discovery (OAT/ICE Markov-blanket screening with shadow nulls, PC-stable on-manifold CRPS/log-loss CI pruning, domain priors + Conservative PC colliders + Meek R1–R4, cross-fitted ANM / location-scale RBF-HSIC orientation, and clean parent-only structural mechanism readout). See the [methodology chapter](docs/book/methodology/kumo_causal_discovery.ipynb) and [case studies](docs/book/case_studies/kumo_causal_cases.ipynb).
 
 ## Working on this repository
 

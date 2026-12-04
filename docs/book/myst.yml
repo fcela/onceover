@@ -24,20 +24,7 @@ project:
         - file: usage/cli.ipynb
         - file: usage/api.ipynb
         - file: usage/find_partitioned_shapes.ipynb
-    - title: Part II — Case studies
-      children:
-        - file: case_studies/vendor_extract.ipynb
-        - file: case_studies/kumo_invoice_anomalies.ipynb
-        - file: case_studies/feature_trimming.ipynb
-        - file: case_studies/churn_shift.ipynb
-        - file: case_studies/delivery_drift.ipynb
-        - file: case_studies/unemployment_panel.ipynb
-        - file: case_studies/library_craft_kits.ipynb
-        - file: case_studies/partition_scagnostics_cases.ipynb
-        - file: case_studies/trajectory_slice_cases.ipynb
-        - file: case_studies/ames_housing_agent_eda.ipynb
-        - file: case_studies/hotel_bookings_agent_eda.ipynb
-    - title: Part III — Methodology
+    - title: Part II — Methodology
       children:
         - file: methodology/evidence.ipynb
         - file: methodology/sampling.ipynb
@@ -75,6 +62,21 @@ project:
         - file: methodology/changeforest.ipynb
         - file: methodology/slice_shifts.ipynb
         - file: methodology/ordered_axis.ipynb
+        - file: methodology/kumo_causal_discovery.ipynb
+    - title: Part III — Case studies
+      children:
+        - file: case_studies/vendor_extract.ipynb
+        - file: case_studies/kumo_invoice_anomalies.ipynb
+        - file: case_studies/kumo_causal_cases.ipynb
+        - file: case_studies/feature_trimming.ipynb
+        - file: case_studies/churn_shift.ipynb
+        - file: case_studies/delivery_drift.ipynb
+        - file: case_studies/unemployment_panel.ipynb
+        - file: case_studies/library_craft_kits.ipynb
+        - file: case_studies/partition_scagnostics_cases.ipynb
+        - file: case_studies/trajectory_slice_cases.ipynb
+        - file: case_studies/ames_housing_agent_eda.ipynb
+        - file: case_studies/hotel_bookings_agent_eda.ipynb
     - title: Part IV — Implementation
       children:
         - file: implementation/architecture.ipynb

@@ -24,6 +24,7 @@ enum Fit {
 pub(crate) struct KumoFitted {
     engine: Arc<Engine>,
     fitted: Mutex<Option<Fit>>,
+    target: String,
     features: Vec<String>,
     labels: Vec<bool>,
     batch_rows: usize,
@@ -52,10 +53,7 @@ impl KumoFitted {
                 ),
                 Inference::Gpu(gpu) => {
                     static NEXT_FIT: AtomicU64 = AtomicU64::new(0);
-                    let id = format!(
-                        "onceover-fit-{}",
-                        NEXT_FIT.fetch_add(1, Ordering::Relaxed)
-                    );
+                    let id = format!("onceover-fit-{}", NEXT_FIT.fetch_add(1, Ordering::Relaxed));
                     engine
                         .runtime
                         .block_on(gpu.recipe(Operation::Fit {
@@ -72,13 +70,26 @@ impl KumoFitted {
         Ok(Self {
             engine,
             fitted: Mutex::new(Some(fitted)),
+            target: target.to_owned(),
             features,
             labels,
             batch_rows,
         })
     }
 
-    fn query(&self, rows: Vec<Vec<Cell>>, levels: &[usize]) -> PyResult<Vec<Vec<f64>>> {
+    pub(crate) fn target_name(&self) -> &str {
+        &self.target
+    }
+
+    pub(crate) fn feature_names(&self) -> &[String] {
+        &self.features
+    }
+
+    pub(crate) fn label_flags(&self) -> &[bool] {
+        &self.labels
+    }
+
+    pub(crate) fn query(&self, rows: Vec<Vec<Cell>>, levels: &[usize]) -> PyResult<Vec<Vec<f64>>> {
         let fitted = self
             .fitted
             .lock()
@@ -95,11 +106,14 @@ impl KumoFitted {
             (Inference::Cpu(cpu), Fit::Cpu(context)) => {
                 query_cpu(cpu, context, rows, self.batch_rows, levels)
             }
-            (Inference::Gpu(gpu), Fit::Gpu(id)) => self
-                .engine
-                .runtime
-                .block_on(query_gpu(gpu, id, rows, self.batch_rows, levels)),
-            _ => Err(PyRuntimeError::new_err("Kumo fitted context backend changed")),
+            (Inference::Gpu(gpu), Fit::Gpu(id)) => {
+                self.engine
+                    .runtime
+                    .block_on(query_gpu(gpu, id, rows, self.batch_rows, levels))
+            }
+            _ => Err(PyRuntimeError::new_err(
+                "Kumo fitted context backend changed",
+            )),
         }
     }
 
@@ -153,6 +167,43 @@ impl KumoFitted {
                 .map(PyDataFrame)
                 .map_err(polars_error)
         })
+    }
+
+    /// Target column name used to fit this context.
+    #[getter]
+    fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// Feature column names used to fit this context.
+    #[getter]
+    fn features(&self) -> Vec<String> {
+        self.features.clone()
+    }
+
+    /// Run a one-at-a-time (OAT) / ICE experimental design across all fitted features.
+    #[pyo3(signature = (baseline, *, context=None, grid_size=7, quantiles=None))]
+    fn sensitivity(
+        &self,
+        py: Python<'_>,
+        baseline: &Bound<'_, PyAny>,
+        context: Option<&Bound<'_, PyAny>>,
+        grid_size: usize,
+        quantiles: Option<Vec<f64>>,
+    ) -> PyResult<crate::causal::SensitivityReport> {
+        crate::causal::inspect_fitted_impl(self, py, baseline, context, grid_size, quantiles)
+    }
+
+    /// Evaluate a single-factor or multi-factor interventional experimental design on the fitted model.
+    #[pyo3(signature = (baseline, interventions, *, quantiles=None))]
+    fn intervene(
+        &self,
+        py: Python<'_>,
+        baseline: &Bound<'_, PyAny>,
+        interventions: &Bound<'_, PyAny>,
+        quantiles: Option<Vec<f64>>,
+    ) -> PyResult<PyDataFrame> {
+        crate::causal::intervene_fitted_impl(self, py, baseline, interventions, quantiles)
     }
 
     /// Release the fitted context. Repeated calls are harmless.

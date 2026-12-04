@@ -15,17 +15,17 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use crate::cpu::{CpuKumo, recipe::QUANTILES};
 use crate::scoring::polars_error;
 
-const MAX_CONTEXT: usize = 4096;
-const MAX_QUERY: usize = 1024;
-const MAX_CELLS: usize = 131_072;
+pub(crate) const MAX_CONTEXT: usize = 4096;
+pub(crate) const MAX_QUERY: usize = 1024;
+pub(crate) const MAX_CELLS: usize = 131_072;
 const CONTEXT_ID: &str = "onceover-predict";
 
 pub(crate) struct Prepared {
-    context: RawTable,
-    query: Vec<Vec<Cell>>,
-    batch_rows: usize,
+    pub(crate) context: RawTable,
+    pub(crate) query: Vec<Vec<Cell>>,
+    pub(crate) batch_rows: usize,
     /// Indices into the 999 quantiles, one per requested level.
-    levels: Vec<usize>,
+    pub(crate) levels: Vec<usize>,
 }
 
 /// Whether each feature is read as labels, from its dtype in `frame`.
