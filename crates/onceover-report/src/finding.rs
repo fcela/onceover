@@ -187,6 +187,8 @@ pub enum Pattern {
     /// categorical level share. The statement is stated only when
     /// the shift reappears on held-out rows the search never saw.
     SliceShift,
+    /// A subgroup whose joint distribution of entity trajectories differs.
+    TrajectorySlice,
     /// The share of a measure held by the top entities in each
     /// period of an entity × time grain: high in level, or rising
     /// materially across the period range. A panel statement —
@@ -295,6 +297,7 @@ impl Pattern {
             Self::PartitionedShape => "partitioned_shape",
             Self::LevelContrast => "level_contrast",
             Self::SliceShift => "slice_shift",
+            Self::TrajectorySlice => "trajectory_slice",
             Self::Gap => "gap",
             Self::SequenceGap => "sequence_gap",
             Self::MissingCombinations => "missing_combinations",
@@ -401,6 +404,7 @@ impl Pattern {
         Pattern::PartitionedShape,
         Pattern::LevelContrast,
         Pattern::SliceShift,
+        Pattern::TrajectorySlice,
         Pattern::ConcentrationOverTime,
         Pattern::OutlierEntity,
         Pattern::EntityGroups,
@@ -481,6 +485,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "tail_shift", finding_type: "slice_shift", definition: "The slice's rows sit in the target's upper tail at a higher rate than the table's rows." },
     FormSpec { form: "median_shift", finding_type: "slice_shift", definition: "The slice's median of the target against the table-wide median." },
     FormSpec { form: "marginal_distribution_shift", finding_type: "slice_shift", definition: "A numeric target has a different empirical distribution inside the slice than in its complement." },
+    FormSpec { form: "trajectory_distribution_shift", finding_type: "trajectory_slice", definition: "The joint distribution of aligned entity trajectories differs between a subgroup and its complement." },
     FormSpec { form: "categorical_distribution_shift", finding_type: "slice_shift", definition: "A set of categorical levels accounts for a different share inside the slice than in its complement." },
     FormSpec { form: "rare_level_shift", finding_type: "slice_shift", definition: "A rare categorical level changes by at least twofold inside a slice relative to its complement." },
     FormSpec { form: "level_share", finding_type: "slice_shift", definition: "The slice's share of one level of a categorical target against its share of rows." },
@@ -1190,6 +1195,15 @@ impl Facets {
                 None,
                 S::Regularity,
             ),
+            Pattern::TrajectorySlice => (
+                Sc::Columns,
+                O::Relation,
+                E::Approximate,
+                C::SegmentConditioned,
+                T::Ordered,
+                None,
+                S::Regularity,
+            ),
             Pattern::LevelContrast => (
                 Sc::Columns,
                 O::Relation,
@@ -1473,6 +1487,7 @@ impl Facets {
             (Category::Associations, Some("partitioned_shape")) => Pattern::PartitionedShape,
             (Category::Associations, Some("level_contrast")) => Pattern::LevelContrast,
             (Category::Associations, Some("slice_shift")) => Pattern::SliceShift,
+            (Category::Associations, Some("trajectory_slice")) => Pattern::TrajectorySlice,
             (Category::Associations, Some("axis_shape")) => Pattern::AxisShape,
             (Category::Associations, _) => Pattern::StatisticalAssociation,
             (Category::Gaps, Some("sequence_gap")) => Pattern::SequenceGap,

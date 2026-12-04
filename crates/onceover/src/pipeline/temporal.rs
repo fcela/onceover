@@ -270,3 +270,156 @@ pub(super) fn run_series_and_panels(
         state.stamp("entity_fingerprints", info);
     }
 }
+
+pub(super) fn run_trajectory_slices(
+    state: &mut RunState<'_>,
+    table: &TypedTable,
+    prep: &PreparedFrame,
+    meta: &ResolvedMetadata,
+) {
+    use onceover_mines::trajectory_slices::{self, ID};
+
+    if state.cfg.budget == crate::Budget::Quick {
+        state.stamp(ID, PassInfo::skipped("quick tier"));
+        return;
+    }
+    let hints = state.cfg.hints.as_ref();
+    let resolve = |name: &str| table.names.iter().position(|column| column == name);
+    let axis = hints
+        .and_then(|h| h.ordered_axis.as_deref().or(h.time.as_deref()))
+        .or_else(|| prep.frame.info.axis.as_ref().map(|axis| axis.name.as_str()));
+    let Some((axis_name, axis)) = axis.and_then(|name| resolve(name).map(|col| (name, col))) else {
+        state.stamp(ID, PassInfo::na("needs a time or ordered axis"));
+        return;
+    };
+    let ordinal = prep
+        .effective_level_order
+        .get(axis_name)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut notes = Vec::new();
+    let mut grains = Vec::new();
+    if let Some(grains_hint) = hints
+        .map(|h| &h.trajectory_entities)
+        .filter(|h| !h.is_empty())
+    {
+        for keys in grains_hint {
+            let grain = keys
+                .iter()
+                .map(|key| resolve(key))
+                .collect::<Option<Vec<_>>>();
+            if let Some(mut grain) =
+                grain.filter(|grain| !grain.is_empty() && !grain.contains(&axis))
+            {
+                grain.sort_unstable_by(|&a, &b| table.names[a].cmp(&table.names[b]));
+                if !grain.windows(2).any(|pair| pair[0] == pair[1]) {
+                    if !grains.contains(&grain) {
+                        grains.push(grain);
+                    }
+                    continue;
+                }
+            }
+            notes.push(format!("unusable entity grain {keys:?}"));
+        }
+    } else if let Some(declared) = meta.declared_entity_idx.filter(|&c| c != axis) {
+        grains.push(vec![declared]);
+    } else {
+        if let Some(grain) = &prep.frame.info.grain {
+            let mut keys = grain
+                .factorization
+                .iter()
+                .filter(|factor| factor.column != axis_name)
+                .filter_map(|factor| resolve(&factor.column))
+                .collect::<Vec<_>>();
+            if grain
+                .factorization
+                .iter()
+                .any(|factor| factor.column == axis_name)
+                && !keys.is_empty()
+            {
+                keys.sort_unstable_by(|&a, &b| table.names[a].cmp(&table.names[b]));
+                grains.push(keys);
+            }
+        }
+        for col in entity_columns(table, &prep.frame, &prep.card_facts, axis_name, None) {
+            if !grains.iter().any(|grain| grain.as_slice() == [col]) {
+                grains.push(vec![col]);
+            }
+        }
+    }
+
+    let mut measures = Vec::new();
+    if let Some(name) = state.cfg.target.as_deref() {
+        if let Some(col) = resolve(name).filter(|&c| c != axis && table.cols[c].is_numeric()) {
+            measures.push(col);
+        } else {
+            notes.push(format!(
+                "target {name:?} is absent, is the axis, or is non-numeric"
+            ));
+        }
+    } else {
+        measures.extend(
+            prep.frame
+                .roles
+                .iter()
+                .enumerate()
+                .filter_map(|(col, role)| {
+                    (role.as_deref() == Some("measure")
+                        && col != axis
+                        && !prep.axis_excluded.contains(&col))
+                    .then_some(col)
+                }),
+        );
+        measures.sort_unstable_by(|&a, &b| table.names[a].cmp(&table.names[b]));
+    }
+
+    let mut descriptors = prep
+        .frame
+        .roles
+        .iter()
+        .enumerate()
+        .filter_map(|(col, role)| {
+            if col == axis
+                || prep.scaffold_excluded.contains(&col)
+                || meta.recorded_after_idx.contains(&col)
+            {
+                return None;
+            }
+            match role.as_deref() {
+                Some("dimension" | "flag") => Some((col, true)),
+                Some("measure") if table.cols[col].is_numeric() => Some((col, false)),
+                _ => None,
+            }
+        })
+        .collect::<Vec<_>>();
+    descriptors.sort_unstable_by(|&(a, _), &(b, _)| table.names[a].cmp(&table.names[b]));
+    let empty = Default::default();
+    let aggregations = hints.map(|h| &h.trajectory_aggregation).unwrap_or(&empty);
+    for name in aggregations
+        .keys()
+        .filter(|name| !resolve(name).is_some_and(|col| measures.contains(&col)))
+    {
+        notes.push(format!(
+            "aggregation for {name:?} is outside the selected measures"
+        ));
+    }
+    let (findings, mut info) = trajectory_slices::profile(
+        table,
+        &trajectory_slices::Input {
+            axis,
+            ordinal,
+            grains: &grains,
+            measures: &measures,
+            descriptors: &descriptors,
+            aggregations,
+            deep: state.cfg.budget == crate::Budget::Deep,
+            deadline: state.pass_deadline,
+        },
+    );
+    for note in notes {
+        info.detail.push_str("; ");
+        info.detail.push_str(&note);
+    }
+    state.findings.extend(findings);
+    state.stamp(ID, info);
+}

@@ -251,6 +251,12 @@ ENTRIES = {
         "states": "A target column shifts under a searched conjunction of conditions. The distribution_slices detector compares full numeric and categorical distributions against the remaining rows and confirms the contrast on held-out rows.",
         "example": "within education = 'Masters' (1050 rows), 100.0% of rows have education_num = '14', against 5.2% overall (19.047619x)",
     },
+    "trajectory_slice": {
+        "question": "goes_with",
+        "detector": "trajectory_slices",
+        "states": "A subgroup has a different joint distribution of aligned trajectories after accounting for the rule search.",
+        "example": 'the Northeast follows a different state unemployment trajectory than the other 42 jurisdictions from 2019 through 2022',
+    },
     "predictive": {
         "question": "goes_with",
         "detector": "predictability",

@@ -9,6 +9,7 @@ from onceover._native import (
     finding_slot_from_json as _finding_slot_from_json,
     render_digest_json as _render_digest_json,
     select_from_json as _select_from_json,
+    trajectory_slice_rows as _trajectory_slice_rows,
 )
 
 
@@ -265,6 +266,14 @@ class ProfileReport:
         finding = self.finding(finding_id)
         if finding is None:
             raise ValueError(f"no finding with id {finding_id}")
+        if finding.get("type") == "trajectory_slice":
+            import polars as pl
+
+            if isinstance(df, pl.LazyFrame):
+                df = df.collect()
+            return _trajectory_slice_rows(
+                df, _json.dumps(finding["specification"]["definition"])
+            )
         return _checks.rows_of(finding, df, source=self.data.get("source"))
 
     def to_checks(self, fmt: str = "polars", name: str = "onceover"):

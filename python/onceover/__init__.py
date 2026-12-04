@@ -39,7 +39,7 @@ from onceover._spec import (  # noqa: F401
     infer_spec,
 )
 
-__version__ = "0.1.11"
+__version__ = "0.1.12"
 __all__ = [
     "profile",
     "ALL_DETECTORS",
@@ -146,7 +146,7 @@ def profile(
     `capabilities()` returns its compact machine-readable companion.
 
     By default `detectors` selects `RECOMMENDED_DETECTORS` (31 of the
-    48 registered detectors); pass `detectors=ALL_DETECTORS` to request
+    49 registered detectors); pass `detectors=ALL_DETECTORS` to request
     every registered detector, or a list of detector IDs from
     `available_detectors()`.
     """
@@ -217,10 +217,16 @@ def profile(
                 "sample_rows= to raise internal pass caps"
             )
     else:
+        full_trajectory_source = (
+            budget != "quick"
+            and "trajectory_slices" in (detectors or ())
+            and source_row_cap is None
+            and sample_seed == 0
+        )
         df, source = _materialize_source(
             df,
             source_row_cap=source_row_cap,
-            exact=exact,
+            exact=exact or full_trajectory_source,
             sample_seed=sample_seed,
         )
     if isinstance(detectors, _RecommendedDetectors):

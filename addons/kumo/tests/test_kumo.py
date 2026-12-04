@@ -186,8 +186,8 @@ def test_reference_scores_batches_with_fixed_calibration():
 @pytest.mark.parametrize("classes", [2, 12])
 def test_classifier_returns_label_probabilities_in_query_order(classes):
     checkpoint = os.environ.get("ONCEOVER_KUMO_CLASSIFIER")
-    if checkpoint is None:
-        pytest.skip("set ONCEOVER_KUMO_CLASSIFIER to the pinned small classifier")
+    if checkpoint is None and os.environ.get("ONCEOVER_KUMO_TEST_LIVE") != "1":
+        pytest.skip("set ONCEOVER_KUMO_TEST_LIVE=1 to exercise the pinned classifier")
     model = KumoModel(
         checkpoint, task="classification",
         device=os.environ.get("ONCEOVER_KUMO_TEST_DEVICE", "cpu"),

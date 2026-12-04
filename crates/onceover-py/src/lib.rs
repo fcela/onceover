@@ -404,6 +404,18 @@ fn diff_reports_json(base_json: &str, other_json: &str) -> PyResult<String> {
 }
 
 #[pyfunction]
+fn trajectory_slice_rows(
+    py: Python<'_>,
+    df: PyDataFrame,
+    definition: &str,
+) -> PyResult<PyDataFrame> {
+    let definition = parse_report_json(definition)?;
+    py.detach(move || onceover::trajectory_slice_rows(&df.0, &definition))
+        .map(PyDataFrame)
+        .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
 fn finding_slot_from_json(report_json: &str, finding_id: &str) -> PyResult<Option<(bool, usize)>> {
     let val = parse_report_json(report_json)?;
     Ok(finding_slot_in_value(&val, finding_id))
@@ -525,6 +537,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(diff_reports_json, m)?)?;
     m.add_function(wrap_pyfunction!(finding_slot_from_json, m)?)?;
     m.add_function(wrap_pyfunction!(finding_from_json, m)?)?;
+    m.add_function(wrap_pyfunction!(trajectory_slice_rows, m)?)?;
     m.add_function(wrap_pyfunction!(select_from_json, m)?)?;
     m.add_function(wrap_pyfunction!(partition_scagnostics_py, m)?)?;
     m.add_function(wrap_pyfunction!(available_detectors, m)?)?;

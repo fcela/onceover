@@ -121,6 +121,14 @@ impl Gloss {
     }
 }
 
+/// Reduce multiple finite observations of a measure in an entity-period cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrajectoryAggregation {
+    Sum,
+    Mean,
+}
+
 /// Declared structure for one table. Every field is optional; unknown
 /// columns and unusable types are reported in a coverage entry (the
 /// expectations pass's, or `column_exclusions` for the exclusion
@@ -260,6 +268,12 @@ pub struct ProfileHints {
     /// whole grid when the grid itself is the claim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity: Option<String>,
+    /// Entity grains for trajectory slices. Each inner list is one key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trajectory_entities: Vec<Vec<String>>,
+    /// Optional per-measure reduction for repeated entity-period cells.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trajectory_aggregation: BTreeMap<String, TrajectoryAggregation>,
     /// Columns the caller declares are recorded after the outcome
     /// (or derived from it): the leakage screen's declared
     /// suspects. Checked to exist. A declared column that
@@ -317,6 +331,8 @@ pub const HINT_KEYS: &[&str] = &[
     "units",
     "event",
     "entity",
+    "trajectory_entities",
+    "trajectory_aggregation",
     "recorded_after",
     "purpose",
     "questions",
@@ -342,6 +358,8 @@ impl ProfileHints {
             && self.units.is_empty()
             && self.event.is_none()
             && self.entity.is_none()
+            && self.trajectory_entities.is_empty()
+            && self.trajectory_aggregation.is_empty()
             && self.recorded_after.is_empty()
             && self.purpose.is_none()
             && self.questions.is_empty()
@@ -583,6 +601,8 @@ mod tests {
             units: BTreeMap::from([("v".into(), "euros".into())]),
             event: Some(json!("yes")),
             entity: Some("r".into()),
+            trajectory_entities: vec![vec!["r".into()]],
+            trajectory_aggregation: BTreeMap::from([("v".into(), TrajectoryAggregation::Sum)]),
             recorded_after: vec!["z".into()],
             purpose: Some("deciding".into()),
             questions: vec!["what drives v?".into()],
@@ -620,6 +640,8 @@ mod tests {
             ("units", json!({"v": "euros"})),
             ("event", json!("yes")),
             ("entity", json!("r")),
+            ("trajectory_entities", json!([["r"]])),
+            ("trajectory_aggregation", json!({"v": "sum"})),
             ("recorded_after", json!(["z"])),
             ("purpose", json!("deciding")),
             ("questions", json!(["what drives v?"])),

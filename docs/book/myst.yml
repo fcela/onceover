@@ -34,6 +34,7 @@ project:
         - file: case_studies/unemployment_panel.ipynb
         - file: case_studies/library_craft_kits.ipynb
         - file: case_studies/partition_scagnostics_cases.ipynb
+        - file: case_studies/trajectory_slice_cases.ipynb
         - file: case_studies/ames_housing_agent_eda.ipynb
         - file: case_studies/hotel_bookings_agent_eda.ipynb
     - title: Part III — Methodology
@@ -66,6 +67,7 @@ project:
         - file: methodology/local_linear_regimes.ipynb
         - file: methodology/temporal_analysis.ipynb
         - file: methodology/ordered_partitions.ipynb
+        - file: methodology/trajectory_slices.ipynb
         - file: methodology/extreme_values.ipynb
         - file: methodology/digit_fingerprints.ipynb
         - file: methodology/step_discontinuities.ipynb

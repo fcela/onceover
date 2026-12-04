@@ -203,6 +203,7 @@ pub fn builtin_detectors() -> Vec<DetectorDescriptor> {
         // pass. Same cost and inference class as row_clusters and
         // distribution_change: explicit selection.
         make("distribution_slices", vec![Associations], &[], OnRequest, Always, "Searched regions with shifted numeric or categorical marginal distributions, confirmed on held-out rows"),
+        make("trajectory_slices", vec![Associations], &[], OnRequest, Always, "Subgroups with different joint distributions of aligned trajectories, tested by entity permutations"),
         make("slice_shifts", vec![Associations], &[], OnRequest, Always, "Searched conjunctions of conditions under which a target column's distribution shifts, confirmed on held-out rows"),
         // The ordered-axis battery (#273, #277): shape statements
         // along any ordered axis and located breaks in a
@@ -306,11 +307,11 @@ mod tests {
     #[test]
     fn default_set_is_the_31_measured_detectors() {
         let active = active_detectors(None);
-        // 48 registered: 31 in the default set (29 always-triggered
+        // 49 registered: 31 in the default set (29 always-triggered
         // plus the hint-triggered expectations and group_contrast),
         // 17 on request (11 always-triggered, 5 target-triggered, and
         // entity_fingerprints, hint-triggered).
-        assert_eq!(builtin_detectors().len(), 48);
+        assert_eq!(builtin_detectors().len(), 49);
         assert_eq!(active.len(), 31);
         for id in [
             "row_clusters",
@@ -321,6 +322,7 @@ mod tests {
             "distribution_change",
             "slice_shifts",
             "distribution_slices",
+            "trajectory_slices",
             "decision_tables",
             "interactions",
             "outcome_account",
@@ -356,8 +358,8 @@ mod tests {
             *trigger.entry(format!("{:?}", d.trigger)).or_insert(0) += 1;
         }
         assert_eq!(membership.get("DefaultSet"), Some(&31));
-        assert_eq!(membership.get("OnRequest"), Some(&17));
-        assert_eq!(trigger.get("Always"), Some(&41));
+        assert_eq!(membership.get("OnRequest"), Some(&18));
+        assert_eq!(trigger.get("Always"), Some(&42));
         assert_eq!(trigger.get("Hints"), Some(&2));
         assert_eq!(trigger.get("Target"), Some(&5));
     }
