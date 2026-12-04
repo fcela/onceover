@@ -17,19 +17,27 @@ _REPO = "nvidia/Kumo-Tabular"
 _REVISION = "3c3e10bbdb590ace29e7026847f92db3c603096d"
 _WEIGHTS = "small/regressor.pt"
 _SHA256 = "fc672f536501d64356036050ac2acea7e46927f7b9ad38366abe048f88e7d423"
+_CLASSIFIER_WEIGHTS = "small/classifier.pt"
+_CLASSIFIER_SHA256 = "1ff91f484e19021aaf7d9eff6cc07e6d95a60b4aaad473e83e2ab2c3bfd2b617"
 _FLOAT_STORAGE = object()
 
 
 def _rebuild_tensor(storage, offset, shape, strides, _requires_grad, _metadata):
     key, count = storage
+    shape = tuple(shape)
+    strides = tuple(strides)
     size = 1
+    contiguous = True
     for dimension, stride in zip(reversed(shape), reversed(strides), strict=True):
-        if dimension != 1 and stride != size:
-            raise ValueError("Kumo checkpoint has a non-contiguous tensor")
+        contiguous &= dimension == 1 or stride == size
         size *= dimension
     if offset != 0 or size != count:
         raise ValueError("Kumo checkpoint has an unexpected tensor storage layout")
-    return key, shape, count * 4
+    # The small classifier's two label embeddings are column-major.
+    transposed = not contiguous and len(shape) == 2 and strides == (1, shape[0])
+    if not contiguous and not transposed:
+        raise ValueError("Kumo checkpoint has an unsupported tensor stride")
+    return key, shape, count * 4, transposed
 
 
 class _CheckpointReader(pickle.Unpickler):
@@ -50,11 +58,11 @@ class _CheckpointReader(pickle.Unpickler):
         raise pickle.UnpicklingError("Unexpected Kumo checkpoint storage")
 
 
-def _verify_checkpoint(source):
+def _verify_checkpoint(source, expected_sha256=_SHA256):
     digest = hashlib.sha256()
     for chunk in iter(lambda: source.read(1024 * 1024), b""):
         digest.update(chunk)
-    if digest.hexdigest() != _SHA256:
+    if digest.hexdigest() != expected_sha256:
         raise ValueError(f"Checkpoint does not match {_REPO} at {_REVISION}")
     source.seek(0)
 
@@ -70,12 +78,12 @@ def _write_safetensors(checkpoint, output):
         header = {}
         members = []
         offset = 0
-        for name, (key, shape, size) in tensors.items():
+        for name, (key, shape, size, transposed) in tensors.items():
             member = archive.getinfo(prefix + "data/" + key)
             if member.file_size != size:
                 raise ValueError(f"Kumo checkpoint tensor {name!r} has an unexpected size")
             header[name] = {"dtype": "F32", "shape": shape, "data_offsets": [offset, offset + size]}
-            members.append(member)
+            members.append((member, shape, transposed))
             offset += size
 
         metadata = json.dumps(header, separators=(",", ":")).encode()
@@ -83,24 +91,41 @@ def _write_safetensors(checkpoint, output):
         with output.open("wb") as target:
             target.write(struct.pack("<Q", len(metadata)))
             target.write(metadata)
-            for member in members:
+            for member, shape, transposed in members:
                 with archive.open(member) as source:
-                    shutil.copyfileobj(source, target)
+                    if transposed:
+                        data = source.read()
+                        rows, columns = shape
+                        for row in range(rows):
+                            target.write(b"".join(
+                                data[offset:offset + 4]
+                                for offset in range(4 * row, 4 * rows * columns, 4 * rows)
+                            ))
+                    else:
+                        shutil.copyfileobj(source, target)
 
 
-def checkpoint_path(endpoint=None, local_file=None):
+def checkpoint_path(endpoint=None, local_file=None, task="regression"):
     """Prepare the pinned weights from a local file or the configured Hub."""
     from huggingface_hub.constants import HF_HOME
 
-    cache = Path(HF_HOME) / "onceover-kumo" / f"{_REVISION}-safetensors-v1"
+    if task == "regression":
+        weights_name, expected_sha256 = _WEIGHTS, _SHA256
+    elif task == "classification":
+        weights_name, expected_sha256 = _CLASSIFIER_WEIGHTS, _CLASSIFIER_SHA256
+    else:
+        raise ValueError("task must be 'regression' or 'classification'")
+
+    suffix = "safetensors-v1" if task == "regression" else "classification-safetensors-v1"
+    cache = Path(HF_HOME) / "onceover-kumo" / f"{_REVISION}-{suffix}"
     if local_file is None:
-        return _cache_checkpoint(cache, endpoint)
+        return _cache_checkpoint(cache, endpoint, weights_name, expected_sha256, task)
     with Path(local_file).open("rb") as source:
-        _verify_checkpoint(source)
-        return _cache_checkpoint(cache, endpoint, source)
+        _verify_checkpoint(source, expected_sha256)
+        return _cache_checkpoint(cache, endpoint, weights_name, expected_sha256, task, source)
 
 
-def _cache_checkpoint(cache, endpoint, local=None):
+def _cache_checkpoint(cache, endpoint, weights_name, expected_sha256, task, local=None):
     from filelock import FileLock
 
     weights = cache / "model.safetensors"
@@ -121,22 +146,22 @@ def _cache_checkpoint(cache, endpoint, local=None):
 
                 checkpoint = Path(hf_hub_download(
                     repo_id=_REPO,
-                    filename=_WEIGHTS,
+                    filename=weights_name,
                     revision=_REVISION,
                     endpoint=endpoint or os.environ.get("HF_ENDPOINT"),
                     token=os.environ.get("HF_TOKEN") or False,
                 ))
                 with checkpoint.open("rb") as source:
-                    _verify_checkpoint(source)
+                    _verify_checkpoint(source, expected_sha256)
                     _write_safetensors(source, stage / weights.name)
             (stage / config.name).write_text(json.dumps({
                 "model_type": "kumo_tabular",
                 "schema_version": 1,
                 "size": "small",
-                "task": "regression",
+                "task": task,
                 "weight_dtype": "float32",
                 "checkpoint_revision": _REVISION,
-                "checkpoint_sha256": _SHA256,
+                "checkpoint_sha256": expected_sha256,
             }), encoding="utf-8")
             os.replace(stage / weights.name, weights)
             os.replace(stage / config.name, config)

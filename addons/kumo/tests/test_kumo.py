@@ -151,3 +151,57 @@ def test_predicts_query_rows_in_order_from_a_context():
     for predicted, truth in zip(result["mean"], expected):
         assert abs(predicted - truth) < 10
     assert_frame_equal(result, model.predict(context, query, **options, quantiles=[0.05, 0.5, 0.95]))
+
+    with model.fit(context, **options) as fitted:
+        assert_frame_equal(fitted.predict(query, quantiles=[0.05, 0.5, 0.95]), result)
+        again = pl.DataFrame({"cat": ["0"], "x": [5.0], "other": [9]})
+        expected_again = model.predict(context, again, **options, quantiles=[0.5])
+        assert_frame_equal(fitted.predict(again, quantiles=[0.5]), expected_again)
+    with pytest.raises(RuntimeError, match="closed"):
+        fitted.predict(query)
+
+
+def test_reference_scores_batches_with_fixed_calibration():
+    checkpoint = os.environ.get("ONCEOVER_KUMO_MODEL")
+    if checkpoint is None and os.environ.get("ONCEOVER_KUMO_TEST_LIVE") != "1":
+        pytest.skip("set ONCEOVER_KUMO_TEST_LIVE=1 to exercise a real checkpoint")
+    model = KumoModel(checkpoint, device=os.environ.get("ONCEOVER_KUMO_TEST_DEVICE", "auto"))
+    context = pl.DataFrame({"x": [float(i % 24) for i in range(144)]}).with_columns(y=2 * pl.col("x"))
+    calibration = context.head(32).with_columns(y=pl.col("y") + pl.lit(0.25))
+    query = pl.DataFrame({"x": [3.0, 9.0, 3.0], "y": [6.0, None, 60.0]})
+    with model.fit_reference(context, calibration, target="y", features=["x"], num_estimators=1) as reference:
+        assert reference.calibration_rows == calibration.height
+        result = reference.score(query, alpha=0.1)
+        assert_frame_equal(result, reference.score(query, alpha=0.1))
+        assert result["__row"].to_list() == [2, 0]
+        assert result["predicted_median"].n_unique() == 1
+        assert result["is_anomaly"].to_list() == [True, False]
+        with pytest.raises(ValueError, match="cannot resolve alpha"):
+            reference.score(query, alpha=0.001)
+    with pytest.raises(RuntimeError, match="closed"):
+        reference.score(query)
+    reference.close()
+
+
+@pytest.mark.parametrize("classes", [2, 12])
+def test_classifier_returns_label_probabilities_in_query_order(classes):
+    checkpoint = os.environ.get("ONCEOVER_KUMO_CLASSIFIER")
+    if checkpoint is None:
+        pytest.skip("set ONCEOVER_KUMO_CLASSIFIER to the pinned small classifier")
+    model = KumoModel(
+        checkpoint, task="classification",
+        device=os.environ.get("ONCEOVER_KUMO_TEST_DEVICE", "cpu"),
+    )
+    target = [i % classes for i in range(240)]
+    context = pl.DataFrame({"x": [float(i) for i in target], "class": target})
+    query = pl.DataFrame({"x": [float(classes - 1), 0.0, float(classes - 1)]})
+    result = model.classify(context, query, target="class", features=["x"], num_estimators=1)
+    probabilities = result.select(pl.exclude("predicted_label"))
+    assert set(probabilities.columns) == {f"probability::{i}" for i in range(classes)}
+    assert probabilities.height == query.height
+    assert probabilities.row(0) == probabilities.row(2)
+    for row in probabilities.rows():
+        assert all(0.0 <= value <= 1.0 for value in row)
+        assert sum(row) == pytest.approx(1.0)
+    if classes == 2:
+        assert result["predicted_label"].to_list() == ["1", "0", "1"]

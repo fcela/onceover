@@ -15,6 +15,12 @@ pub(crate) struct FittedContext {
     contexts: Vec<Context>,
 }
 
+impl FittedContext {
+    pub(crate) fn classes(&self) -> &[Cell] {
+        &self.recipe.classes
+    }
+}
+
 impl CpuKumo {
     pub(crate) fn fit_recipe(
         &mut self,
@@ -22,24 +28,44 @@ impl CpuKumo {
         estimators: usize,
         seed: u64,
     ) -> Result<FittedContext, String> {
-        let mut recipe = Fitted::fit(table, &Task::Regression, estimators, seed)?;
+        let mut recipe = Fitted::fit(table, &self.config.task, estimators, seed)?;
         let cache_bytes = recipe.resident_bytes()
             + recipe
                 .members
                 .iter()
                 .map(|member| self.context_bytes(recipe.context_rows, member.categorical.len()))
-                .sum::<u64>();
+                .sum::<u64>()
+                * recipe.tasks() as u64;
         if cache_bytes > self.cache_budget() {
             return Err("fitted ensemble exceeds the context-cache budget; reduce context, columns or estimators".into());
         }
+        let task_labels: Vec<_> = recipe
+            .members
+            .iter()
+            .map(|member| {
+                if member.codebook.is_empty() {
+                    Vec::new()
+                } else {
+                    member.task_labels()
+                }
+            })
+            .collect();
         let tables: Vec<_> = recipe
             .members
             .iter()
-            .map(|member| Table {
-                x: &member.context,
-                y: &member.y,
-                categorical: &member.categorical,
-                query_rows: 0,
+            .zip(&task_labels)
+            .flat_map(|(member, labels)| {
+                labels
+                    .is_empty()
+                    .then_some(member.y.as_slice())
+                    .into_iter()
+                    .chain(labels.iter().map(Vec::as_slice))
+                    .map(|y| Table {
+                        x: &member.context,
+                        y,
+                        categorical: &member.categorical,
+                        query_rows: 0,
+                    })
             })
             .collect();
         let (contexts, _) = self.fit_many(&tables)?;
@@ -86,7 +112,7 @@ impl CpuKumo {
         let outputs = self.query_outputs(fitted, query)?;
         fitted
             .recipe
-            .reduce(&outputs, &Task::Regression, query.len())
+            .reduce(&outputs, &self.config.task, query.len())
     }
 
     fn query_outputs(
@@ -101,18 +127,21 @@ impl CpuKumo {
             .iter()
             .map(|member| member.transform(query))
             .collect();
-        let inputs: Vec<_> = transformed.iter().map(Vec::as_slice).collect();
+        let inputs: Vec<_> = transformed
+            .iter()
+            .flat_map(|rows| std::iter::repeat_n(rows.as_slice(), fitted.recipe.tasks()))
+            .collect();
         let outputs: Vec<_> = self
             .query_many(&fitted.contexts, &inputs, query.len())?
             .into_iter()
             .map(|output| output.values)
             .collect();
-        if outputs.len() != fitted.recipe.members.len()
+        if outputs.len() != fitted.contexts.len()
             || outputs
                 .iter()
-                .any(|output| output.len() != query.len() * QUANTILES)
+                .any(|output| output.len() != query.len() * self.config.outputs())
         {
-            return Err("unexpected Kumo regression output shape".into());
+            return Err("unexpected Kumo ensemble output shape".into());
         }
         Ok(outputs)
     }

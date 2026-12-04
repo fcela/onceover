@@ -29,7 +29,7 @@ pub(crate) struct Prepared {
 }
 
 /// Whether each feature is read as labels, from its dtype in `frame`.
-fn label_columns(frame: &DataFrame, features: &[String]) -> PyResult<Vec<bool>> {
+pub(crate) fn label_columns(frame: &DataFrame, features: &[String]) -> PyResult<Vec<bool>> {
     features
         .iter()
         .map(|name| {
@@ -48,7 +48,11 @@ fn label_columns(frame: &DataFrame, features: &[String]) -> PyResult<Vec<bool>> 
 /// The feature cells of every row of `frame`, reading each feature as labels
 /// or numbers as `labels` says (the context's reading, so a query column with a
 /// different dtype is converted rather than reinterpreted).
-fn cells(frame: &DataFrame, features: &[String], labels: &[bool]) -> PyResult<Vec<Vec<Cell>>> {
+pub(crate) fn cells(
+    frame: &DataFrame,
+    features: &[String],
+    labels: &[bool],
+) -> PyResult<Vec<Vec<Cell>>> {
     let mut rows = (0..frame.height())
         .map(|_| Vec::with_capacity(features.len()))
         .collect::<Vec<_>>();
@@ -80,7 +84,7 @@ fn cells(frame: &DataFrame, features: &[String], labels: &[bool]) -> PyResult<Ve
 }
 
 /// The index of a quantile level among the 999 levels 0.001, ..., 0.999.
-fn level_index(level: f64) -> PyResult<usize> {
+pub(crate) fn level_index(level: f64) -> PyResult<usize> {
     let scaled = level * 1000.0;
     let index = scaled.round();
     if !(1.0..=999.0).contains(&index) || (scaled - index).abs() > 1e-6 {
@@ -99,15 +103,31 @@ pub(crate) fn prepare(
     num_estimators: usize,
     quantiles: &[f64],
 ) -> PyResult<Prepared> {
+    let levels = quantiles
+        .iter()
+        .map(|&level| level_index(level))
+        .collect::<PyResult<_>>()?;
+    let (context, batch_rows) = prepare_context(context, target, features, num_estimators)?;
+    let query = cells(query, features, &context.categorical)?;
+    Ok(Prepared {
+        context,
+        query,
+        batch_rows,
+        levels,
+    })
+}
+
+pub(crate) fn prepare_context(
+    context: &DataFrame,
+    target: &str,
+    features: &[String],
+    num_estimators: usize,
+) -> PyResult<(RawTable, usize)> {
     if !(1..=MAX_ESTIMATORS).contains(&num_estimators) {
         return Err(PyValueError::new_err(format!(
             "num_estimators must be 1–{MAX_ESTIMATORS}"
         )));
     }
-    let levels = quantiles
-        .iter()
-        .map(|&level| level_index(level))
-        .collect::<PyResult<Vec<_>>>()?;
     let labels = label_columns(context, features)?;
 
     let target = context.column(target).map_err(polars_error)?;
@@ -148,16 +168,14 @@ pub(crate) fn prepare(
             features.len()
         )));
     }
-    Ok(Prepared {
-        context: RawTable {
+    Ok((
+        RawTable {
             context: cells(&context, features, &labels)?,
             targets,
-            categorical: labels.clone(),
+            categorical: labels,
         },
-        query: cells(query, features, &labels)?,
-        batch_rows: MAX_QUERY.min(cell_row_limit - context.height()),
-        levels,
-    })
+        MAX_QUERY.min(cell_row_limit - context.height()),
+    ))
 }
 
 /// Per query row: the mean of its 999 predicted quantiles, then the requested
@@ -194,7 +212,9 @@ async fn query(
     batch_rows: usize,
     levels: &[usize],
 ) -> PyResult<Vec<Vec<f64>>> {
-    let mut columns = vec![Vec::with_capacity(rows.len()); levels.len() + 1];
+    let mut columns = (0..=levels.len())
+        .map(|_| Vec::with_capacity(rows.len()))
+        .collect::<Vec<_>>();
     let mut rows = rows.into_iter().peekable();
     while rows.peek().is_some() {
         let batch = rows.by_ref().take(batch_rows).collect::<Vec<_>>();
@@ -220,17 +240,33 @@ pub(crate) fn predict_cpu(
     let fitted = model
         .fit_recipe(&input.context, num_estimators, seed)
         .map_err(PyRuntimeError::new_err)?;
-    let mut columns = vec![Vec::with_capacity(input.query.len()); input.levels.len() + 1];
-    for batch in input.query.chunks(input.batch_rows) {
+    let (rows, indices) = crate::scoring::deduplicate_rows(input.query);
+    let mut columns = (0..=input.levels.len())
+        .map(|_| Vec::with_capacity(rows.len()))
+        .collect::<Vec<_>>();
+    for batch in rows.chunks(input.batch_rows) {
         let quantiles = model
             .query_full_recipe(&fitted, batch)
             .map_err(PyRuntimeError::new_err)?;
         append_batch(&mut columns, &quantiles, batch.len(), &input.levels)?;
     }
-    Ok(columns)
+    Ok(restore_query_order(columns, indices))
 }
 
-fn append_batch(
+pub(crate) fn restore_query_order(
+    columns: Vec<Vec<f64>>,
+    indices: Option<Vec<usize>>,
+) -> Vec<Vec<f64>> {
+    match indices {
+        Some(indices) => columns
+            .into_iter()
+            .map(|column| indices.iter().map(|&row| column[row]).collect())
+            .collect(),
+        None => columns,
+    }
+}
+
+pub(crate) fn append_batch(
     columns: &mut [Vec<f64>],
     quantiles: &[f32],
     n: usize,
