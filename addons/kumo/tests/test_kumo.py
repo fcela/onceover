@@ -152,6 +152,14 @@ def test_predicts_query_rows_in_order_from_a_context():
         assert abs(predicted - truth) < 10
     assert_frame_equal(result, model.predict(context, query, **options, quantiles=[0.05, 0.5, 0.95]))
 
+    with model.fit(context, **options) as fitted:
+        assert_frame_equal(fitted.predict(query, quantiles=[0.05, 0.5, 0.95]), result)
+        again = pl.DataFrame({"cat": ["0"], "x": [5.0], "other": [9]})
+        expected_again = model.predict(context, again, **options, quantiles=[0.5])
+        assert_frame_equal(fitted.predict(again, quantiles=[0.5]), expected_again)
+    with pytest.raises(RuntimeError, match="closed"):
+        fitted.predict(query)
+
 
 def test_reference_scores_batches_with_fixed_calibration():
     checkpoint = os.environ.get("ONCEOVER_KUMO_MODEL")

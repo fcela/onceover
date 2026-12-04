@@ -2,6 +2,7 @@
 
 mod classification;
 mod cpu;
+mod fitted;
 mod prediction;
 mod reference;
 mod scoring;
@@ -211,6 +212,33 @@ impl KumoModel {
         })
     }
 
+    /// Fit a regression context once and reuse it across query batches.
+    #[pyo3(signature = (context, *, target, features, seed=0, num_estimators=4))]
+    #[allow(clippy::too_many_arguments)]
+    fn fit(
+        &self,
+        py: Python<'_>,
+        context: &Bound<'_, PyAny>,
+        target: &str,
+        features: Vec<String>,
+        seed: u64,
+        num_estimators: usize,
+    ) -> PyResult<fitted::KumoFitted> {
+        self.require_regression()?;
+        let selected = scoring::selected_columns(target, &features)?;
+        let context = context.get_item(selected)?.extract::<PyDataFrame>()?;
+        py.detach(|| {
+            fitted::KumoFitted::fit(
+                Arc::clone(&self.engine),
+                &context.0,
+                target,
+                features,
+                num_estimators,
+                seed,
+            )
+        })
+    }
+
     /// Fit on reference rows and calibrate on separate labeled rows.
     #[pyo3(signature = (context, calibration, *, target, features, seed=0, num_estimators=4))]
     #[allow(clippy::too_many_arguments)]
@@ -388,5 +416,6 @@ fn load_gpu(_path: PathBuf, _gpu: usize, _kernel_pack: Option<PathBuf>) -> PyRes
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("_embedded_cuda", cfg!(feature = "embedded-cuda"))?;
     module.add_class::<KumoModel>()?;
+    module.add_class::<fitted::KumoFitted>()?;
     module.add_class::<reference::KumoReference>()
 }

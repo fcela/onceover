@@ -84,7 +84,7 @@ pub(crate) fn cells(
 }
 
 /// The index of a quantile level among the 999 levels 0.001, ..., 0.999.
-fn level_index(level: f64) -> PyResult<usize> {
+pub(crate) fn level_index(level: f64) -> PyResult<usize> {
     let scaled = level * 1000.0;
     let index = scaled.round();
     if !(1.0..=999.0).contains(&index) || (scaled - index).abs() > 1e-6 {
@@ -266,7 +266,7 @@ pub(crate) fn restore_query_order(
     }
 }
 
-fn append_batch(
+pub(crate) fn append_batch(
     columns: &mut [Vec<f64>],
     quantiles: &[f32],
     n: usize,

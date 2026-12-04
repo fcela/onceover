@@ -82,6 +82,14 @@ predicted = model.predict(train, new_rows, target="y", features=["x1", "x2"],
                           num_estimators=4, quantiles=[0.05, 0.95])
 ```
 
+To reuse one fitted context across batches, keep a fitted handle:
+
+```python
+with model.fit(train, target="y", features=["x1", "x2"], num_estimators=4) as fitted:
+    monday = fitted.predict(monday_rows, quantiles=[0.05, 0.95])
+    tuesday = fitted.predict(tuesday_rows, quantiles=[0.05, 0.95])
+```
+
 ## Score batches against a reference
 
 Use separate context and calibration tables with known outcomes. The model
