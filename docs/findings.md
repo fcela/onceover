@@ -73,7 +73,7 @@ path.
 | `anomalies` | `row_inconsistency`, `interval_variation`, `extreme_value`, `categorical_outlier`, `entity_misfits` |
 | `dependencies` | `functional`, `affine`, `arithmetic_identity`, `predictive`, `leakage_signature`, `order_constraint`, `order_violation`, `model_failure`, `outcome_contrast` |
 | `conditional_rules` | `if_then` |
-| `associations` | `statistical`, `period_association`, `axis_shape`, `group_contrast`, `conditioned_association`, `partitioned_shape`, `level_contrast`, `slice_shift`, `entity_groups`, `entity_continuum` |
+| `associations` | `statistical`, `period_association`, `axis_shape`, `group_contrast`, `conditioned_association`, `partitioned_shape`, `level_contrast`, `slice_shift`, `trajectory_slice`, `entity_groups`, `entity_continuum` |
 | `gaps` | `gap`, `sequence_gap`, `missing_combinations`, `partial_period` |
 | `ordering` | `column_ordering` |
 <!-- /generated:taxonomy-index -->
@@ -161,6 +161,7 @@ upgrades a statement to an exact constraint.
 | `tail_shift` | `slice_shift` | The slice's rows sit in the target's upper tail at a higher rate than the table's rows. |
 | `median_shift` | `slice_shift` | The slice's median of the target against the table-wide median. |
 | `marginal_distribution_shift` | `slice_shift` | A numeric target has a different empirical distribution inside the slice than in its complement. |
+| `trajectory_distribution_shift` | `trajectory_slice` | The joint distribution of aligned entity trajectories differs between a subgroup and its complement. |
 | `categorical_distribution_shift` | `slice_shift` | A set of categorical levels accounts for a different share inside the slice than in its complement. |
 | `rare_level_shift` | `slice_shift` | A rare categorical level changes by at least twofold inside a slice relative to its complement. |
 | `level_share` | `slice_shift` | The slice's share of one level of a categorical target against its share of rows. |
@@ -340,6 +341,7 @@ Facets by finding type (a dash is an absent `quality_dimension`):
 | `ordered_partition` | `sequence` | `temporal_behaviour` | `model_based` | `segment_conditioned` | `change_across_segments` | — | `regularity` |
 | `one_way_flag`, `entry_block`, `exit_block`, `first_activity` | `columns` | `temporal_behaviour` | `exact` | `unconditional` | `ordered` | — | `regularity` |
 | `group_contrast`, `conditioned_association`, `partitioned_shape`, `level_contrast`, `slice_shift`, `outcome_contrast` | `columns` | `relation` | `approximate` | `segment_conditioned` | `atemporal` | — | `regularity` |
+| `trajectory_slice` | `columns` | `relation` | `approximate` | `segment_conditioned` | `ordered` | — | `regularity` |
 | `concentration_over_time`, `outlier_entity`, `entity_specialists` | `columns` | `distribution` | `exact` | `unconditional` | `atemporal` | — | `regularity` |
 | `entity_misfits` | `columns` | `distribution` | `approximate` | `unconditional` | `atemporal` | — | `deviation` |
 <!-- /generated:facets-by-type -->
@@ -1039,6 +1041,75 @@ up to 20 findings. A work cap and cooperative deadline bound the scan.
 Coverage gives the sample size, rules and rule × target comparisons
 examined, held-out proposals and caps reached.
 
+### Trajectory slices
+
+Use `profile(df, detectors=["trajectory_slices"], target="expenses")` to
+search for rules that pick out different histories of a numeric measure.
+Each entity contributes one curve on a common ordered grid. Rules compare
+a subgroup with eligible entities outside it. A change can involve when a
+measure rises, how much it varies, or how values persist across consecutive
+periods even when each period's marginal distribution is the same.
+
+```python
+report = onceover.profile(
+    df,
+    target="expenses",
+    detectors=["trajectory_slices"],
+    hints={
+        "time": "month",
+        "trajectory_entities": [["department", "team"], ["department"]],
+        "trajectory_aggregation": {"expenses": "sum"},
+    },
+)
+```
+
+- `time` or `ordered_axis` chooses the axis. Numeric, date, datetime, and
+  declared categorical orderings are supported. Time values define the
+  periods as supplied. For example, prepare a month column from daily dates
+  when month is the intended period.
+- `trajectory_entities` lists the grains to try in order. Each entry lists
+  the key columns of one entity. With no list, the detector uses a declared
+  `entity` or looks for panel grains in the frame. `target=` selects a
+  numeric measure. Without it, the detector searches resolved measures.
+- Each curve needs a finite value in every selected period. By default an
+  entity with multiple finite values in a cell is excluded. Declare
+  `trajectory_aggregation` per measure to reduce those cells using `sum`
+  or `mean`. A rule attribute must have an observed value that agrees
+  across its non-null observations for the entity. Unknown attributes
+  exclude the entity from both sides of that rule.
+- The search uses all eligible entities and every period with finite
+  measure values somewhere in the input. It
+  needs at least six periods and four entities on each side of a rule.
+  The standard/deep budgets allow up to three/six grains, three/six
+  measures, and 500,000/2,000,000 input rows. Work caps may limit which
+  rules run or the number of permutations. Coverage states these limits.
+- Requesting this detector on a LazyFrame or file reads the full source
+  by default. Explicit source sampling controls still apply.
+
+Findings use type `trajectory_slice` and form
+`trajectory_distribution_shift`. The statement definition records the
+grain, measure, axis values, reduction, and rule. The evidence carries the
+curve representation (`aligned` or `entity_centered`) and the `full_panel`
+comparison. This includes entity counts, the joint discrepancy, a
+permutation p-value adjusted across rules and views, a histogram of the
+shuffled maximum scores, and group means, medians, and percentile bands.
+Curve summaries use up to 96 evenly spaced display points. The test and
+row replay use every period. A `descriptive_contrast` can show a feature
+of the two observed sets of curves. Its detail does not carry a
+separate significance test.
+
+The test permutes entire curves across entities. The adjusted reference
+assumes exchangeable entities under the null. For example, highly
+correlated entities within the same organization may call for analysis
+at the organization grain.
+
+`report.rows(id, df)` replays the rule on the supplied long-form frame and
+returns contributing rows from matching complete curves on the recorded
+grid. It includes `__row` positions and can return entities beyond the
+discovery and holdout samples. See the
+[methodology](book/methodology/trajectory_slices.ipynb) and
+[case studies](book/case_studies/trajectory_slice_cases.ipynb).
+
 ### Slice shifts
 
 A slice shift (`associations` category, type `slice_shift`)
@@ -1543,7 +1614,7 @@ and two activation fields: `membership` — `default_set` or `on_request` —
 and `trigger` — `always`, `hints`, or `target`.
 
 <!-- generated:detectors -->
-The default set has 31 of the 48 registered detectors; the other 17 run only when named in `detectors`.
+The default set has 31 of the 49 registered detectors; the other 18 run only when named in `detectors`.
 
 | Detector | Categories | Membership | Trigger | Requires | Purpose |
 |---|---|---|---|---|---|
@@ -1585,6 +1656,7 @@ The default set has 31 of the 48 registered detectors; the other 17 run only whe
 | `drift` | `changes` | `on_request` | `always` | `predictability` | Reference-period model-routing changes along a declared time axis |
 | `distribution_change` | `changes` | `on_request` | `always` | — | Distribution changes in the measures jointly along the time axis, from classifier-based changepoint detection |
 | `distribution_slices` | `associations` | `on_request` | `always` | — | Searched regions with shifted numeric or categorical marginal distributions, confirmed on held-out rows |
+| `trajectory_slices` | `associations` | `on_request` | `always` | — | Subgroups with different joint distributions of aligned trajectories, tested by entity permutations |
 | `slice_shifts` | `associations` | `on_request` | `always` | — | Searched conjunctions of conditions under which a target column's distribution shifts, confirmed on held-out rows |
 | `ordered_axis` | `changes`, `associations` | `default_set` | `always` | — | Shape of a response along an ordered axis (monotonicity, reversal blocks, saturation) and located level, trend, slope, regime, and spike events along it, including inside one categorical level |
 | `association_rules` | `conditional_rules`, `associations` | `default_set` | `always` | — | Pairwise nominal rules with train and diagnostic evidence |

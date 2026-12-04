@@ -47,3 +47,22 @@ pub use onceover_report::{
 pub fn profile_default(df: &polars::prelude::DataFrame) -> ProfileReport {
     profile(df, &ProfileConfig::default())
 }
+
+/// Replay a trajectory slice on the supplied frame, preserving source row positions.
+pub fn trajectory_slice_rows(
+    df: &polars::prelude::DataFrame,
+    definition: &serde_json::Value,
+) -> Result<polars::prelude::DataFrame, String> {
+    use polars::prelude::{IdxCa, IdxSize};
+
+    let table = onceover_core::extract(df);
+    let rows = onceover_mines::trajectory_slices::matching_rows(&table, definition)?;
+    let indices = rows
+        .into_iter()
+        .map(IdxSize::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    df.with_row_index("__row".into(), None)
+        .and_then(|indexed| indexed.take(&IdxCa::from_vec("".into(), indices)))
+        .map_err(|e| e.to_string())
+}

@@ -1,6 +1,6 @@
 {
  "library": "onceover",
- "version": "0.1.11",
+ "version": "0.1.12",
  "generated_by": "scripts/capability_manifest.py",
  "detectors": [
   {
@@ -403,6 +403,16 @@
    "membership": "on_request",
    "trigger": "always",
    "purpose": "Searched regions with shifted numeric or categorical marginal distributions, confirmed on held-out rows"
+  },
+  {
+   "id": "trajectory_slices",
+   "categories": [
+    "associations"
+   ],
+   "requires": [],
+   "membership": "on_request",
+   "trigger": "always",
+   "purpose": "Subgroups with different joint distributions of aligned trajectories, tested by entity permutations"
   },
   {
    "id": "slice_shifts",

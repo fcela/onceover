@@ -23,7 +23,7 @@ pub use digest::{digest_numbers, quality_line, render_digest_value};
 pub use finding::*;
 pub use hints::{
     labels_for_finding, resolve_labels, substitute_labels, Cadence, Gloss, GroupContrast,
-    ProfileHints, ResolvedLabels, HINT_KEYS,
+    ProfileHints, ResolvedLabels, TrajectoryAggregation, HINT_KEYS,
 };
 pub use ledger::{
     finalize_ledger, group_findings, report_band, select_findings, select_findings_counted,

@@ -122,6 +122,19 @@ to extract the region. Findings have type `slice_shift` and form
 `marginal_distribution_shift`, `categorical_distribution_shift`, or
 `rare_level_shift`. Coverage describes the search bounds.
 
+## Trajectory slices
+
+`profile(df, detectors=["trajectory_slices"], target="expenses")`
+searches for entity-level rules under which the joint distribution of a
+numeric measure's aligned trajectories differs. It scores all eligible
+entities and uses permutation to adjust for the rules searched. Use `time` or `ordered_axis`
+to resolve an ambiguous axis. Use `trajectory_entities=[["department",
+"team"], ["department"]]` to compare composite teams and departments in
+one call. Set `trajectory_aggregation={"expenses": "sum"}` when repeated
+entity-period rows represent additive amounts. The finding names the
+grain, spells out the rule, and gives group curves and counts.
+`report.rows(id, df)` replays the rule on the supplied frame.
+
 ## Getting findings back out
 
 The guide covers `report.finding(id)` (accepts full ids or short
@@ -194,7 +207,7 @@ categories each produces and each detector's `membership`
 or `target`) (also frozen in `docs/capability-manifest.json`).
 `detectors=[...]` restricts a run to named detectors.
 `onceover.RECOMMENDED_DETECTORS` is the default selection, with 31 of
-the 48 registered detectors. Pass `detectors=onceover.ALL_DETECTORS`
+the 49 registered detectors. Pass `detectors=onceover.ALL_DETECTORS`
 to request every registered detector. Eligibility still depends on
 the budget, hints, target, and data. With the default selection, a
 designated target also activates target-triggered detectors. The full

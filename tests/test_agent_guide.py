@@ -181,6 +181,8 @@ def test_every_advertised_hint_key_is_accepted():
         "units": {"a": "widgets"},
         "event": "x",
         "entity": "b",
+        "trajectory_entities": [["b"]],
+        "trajectory_aggregation": {"a": "mean"},
         "recorded_after": ["b"],
         "purpose": "checking the hint surface",
         "questions": ["does a relate to b?"],

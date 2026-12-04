@@ -157,12 +157,16 @@ choose a different set for one call.
 
 Use `detectors=[...]` to replace the default selection with named methods.
 Required resource passes may also run; coverage explains that work.
-The recommended set includes 31 of the 47 registered detectors. To
+The recommended set includes 31 of the 49 registered detectors. To
 request the whole registry, pass `detectors=onceover.ALL_DETECTORS`.
 Budget, required hints, target, and data eligibility still apply.
 Designating `target="response"` also engages the five target-gated
 passes with the default selection. With an explicit list, include any
 target passes you need. [Capability guide](docs/book/usage/capabilities.ipynb)
+
+For panel data, request `detectors=["trajectory_slices"]` to find
+subgroups whose histories differ on the full eligible panel, with an
+adjustment for the rules searched. [Trajectory case studies](docs/book/case_studies/trajectory_slice_cases.ipynb)
 
 Hints declare intended structure, including ordering, complete sequences,
 calendar cadence, and panel dimensions. For example:

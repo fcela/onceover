@@ -509,6 +509,7 @@ fn facets_derive_the_stated_category_for_every_pattern() {
         (PartitionedShape, Category::Associations),
         (LevelContrast, Category::Associations),
         (SliceShift, Category::Associations),
+        (TrajectorySlice, Category::Associations),
         (AxisShape, Category::Associations),
         (Gap, Category::Gaps),
         (SequenceGap, Category::Gaps),
@@ -1828,11 +1829,11 @@ fn pressure_detector_caps_bind_under_pressure() {
 
 #[test]
 fn pattern_taxonomy_is_complete_and_self_consistent() {
-    // 72 patterns, including the two views-pass patterns
+    // 73 patterns, including the two views-pass patterns
     // (modal_share, spike_cells) that Finding::from_statement
     // callers name directly, and the four entity-fingerprint
     // patterns.
-    assert_eq!(Pattern::ALL.len(), 72);
+    assert_eq!(Pattern::ALL.len(), 73);
     let mut pairs = std::collections::BTreeSet::new();
     for pattern in Pattern::ALL {
         let facets = Facets::for_pattern(
@@ -1849,9 +1850,9 @@ fn pattern_taxonomy_is_complete_and_self_consistent() {
         );
         pairs.insert((category, pattern.subtype()));
     }
-    // 71 distinct (category, type) pairs: "predictive" is shared
+    // 72 distinct (category, type) pairs: "predictive" is shared
     // by two patterns; every other pattern carries its own type.
-    assert_eq!(pairs.len(), 71);
+    assert_eq!(pairs.len(), 72);
 }
 
 #[test]
@@ -1890,6 +1891,7 @@ fn derived_type_lists_match_the_taxonomy() {
             "conditioned_association",
             "partitioned_shape",
             "slice_shift",
+            "trajectory_slice",
             "axis_shape",
             "level_contrast",
             "entity_groups",

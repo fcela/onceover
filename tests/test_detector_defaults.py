@@ -27,6 +27,7 @@ ON_REQUEST = [
     "distribution_change",
     "slice_shifts",
     "distribution_slices",
+    "trajectory_slices",
     # On request since the 2026-11-16 per-detector audit
     # (docs/benchmarks/2026-11-16-detector-audit.md).
     "decision_tables",
@@ -50,7 +51,7 @@ def _frame() -> pl.DataFrame:
 
 def test_registry_membership_trigger_partition():
     registry = {d["id"]: d for d in onceover.available_detectors()}
-    assert len(registry) == 48
+    assert len(registry) == 49
     on_request = sorted(
         d["id"] for d in registry.values() if d["membership"] == "on_request"
     )
@@ -132,9 +133,15 @@ def test_every_registry_id_runs_when_selected_on_an_eligible_frame():
         "numeric_dependence": "dependence_screen",
         "predictability": "predictability_screen",
     }
+    # Trajectory validation needs support on both sides of two entity halves.
+    trajectory_panel = pl.concat([
+        df,
+        df.with_columns(pl.concat_str(pl.lit("more_"), "entity").alias("entity")),
+    ])
     assert onceover.ALL_DETECTORS == tuple(d["id"] for d in onceover.available_detectors())
     for detector in onceover.ALL_DETECTORS:
-        report = onceover.profile(df, detectors=[detector], hints=hints, target="y")
+        eligible = trajectory_panel if detector == "trajectory_slices" else df
+        report = onceover.profile(eligible, detectors=[detector], hints=hints, target="y")
         entry = report.coverage[coverage_keys.get(detector, detector)]
         assert entry["status"] in {"ran_exact", "ran_sampled", "capped"}, (detector, entry)
 

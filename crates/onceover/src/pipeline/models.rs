@@ -127,6 +127,10 @@ pub(super) fn run_model_passes(
         state.findings.extend(shapes);
     }
 
+    if state.enabled("trajectory_slices") && !state.check_deadline("trajectory_slices") {
+        super::temporal::run_trajectory_slices(state, table, prep, meta);
+    }
+
     run_extensions(state, table, shared_encoding.as_ref(), extensions);
 
     shared_encoding

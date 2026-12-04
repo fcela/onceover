@@ -1,6 +1,6 @@
 # Agent guide: profiling a table with onceover
 
-Reviewed for onceover 0.1.11.
+Reviewed for onceover 0.1.12.
 `onceover.capabilities()` lists detector purposes, requirements, and triggers.
 
 ## 1. Hand over what you know before the call
@@ -24,12 +24,10 @@ first), and `dimensions`/`measures`. `time`, `ordered_axis`, and
 subset with the rest. `weights` lists measures for hotspots and
 entity fingerprints.
 
-Hint keys: `time`, `ordered_axis`, `level_order`, `order_by`, `no_gaps`, `cadence`, `dimensions`, `measures`, `weights`, `roles`, `hierarchies`, `exclude_columns`, `labels`, `contrast`, `gloss`, `units`, `event`, `entity`, `recorded_after`, `purpose`, `questions`.
+Hint keys: `time`, `ordered_axis`, `level_order`, `order_by`, `no_gaps`, `cadence`, `dimensions`, `measures`, `weights`, `roles`, `hierarchies`, `exclude_columns`, `labels`, `contrast`, `gloss`, `units`, `event`, `entity`, `trajectory_entities`, `trajectory_aggregation`, `recorded_after`, `purpose`, `questions`.
 
-**Peer hierarchies.** `infer_spec()` shows how the frame will be read.
-Review its `hierarchy_candidates`: multiple paths may hold. Choose
-paths relevant to the comparison, then pass them as hints. For
-example, when the observed path is host → program_session → program:
+**Peer hierarchies.** Review `infer_spec()` and pass accepted
+`hierarchy_candidates` as hints.
 
 ```python
 spec = onceover.infer_spec(df, hints={"entity": "host"})
@@ -40,18 +38,16 @@ report = onceover.profile(
 )
 ```
 
-Discovery alone leaves the profile unchanged. With accepted hints,
-fingerprints chooses the smallest supported pool and can use a
-broader ancestor. Read `peer_group` in the `misfits` or
-`entity_shifts` evidence and `population_shifts` for shared changes.
-See the [craft-kit case study](https://fcela.github.io/onceover/library-craft-kits)
-for a worked audit.
+Fingerprints chooses the smallest supported peer pool. Read
+`peer_group` in `misfits` or `entity_shifts`, and `population_shifts`
+for shared changes.
 
 ## 2. The call and the budgets
 
 `profile(df)` accepts a Polars frame, LazyFrame, or file path.
-Lazy or file inputs above 200,000 rows are sampled unless
-`exact=True`; `source` states the basis. Pass an edited spec via `spec=`.
+Lazy or file inputs above 200,000 rows are sampled by default.
+`exact=True` and `trajectory_slices` request a full read by default.
+`source` states the basis. Pass an edited spec via `spec=`.
 
 Budgets: `quick`, `standard`, `deep`.
 
@@ -76,13 +72,16 @@ silence only speaks for work that ran.
 `detectors=["partition_scagnostics"]` adds group shapes; standalone
 `partition_scagnostics(df)` returns a `dict`.
 `detectors=["distribution_slices"]` finds and confirms distribution shifts.
+`detectors=["trajectory_slices"]` compares numeric histories across the full eligible panel.
+`trajectory_entities` lists grain keys (one list of columns per grain).
+`trajectory_aggregation` maps measures to `"sum"` or `"mean"` for repeated cells.
 `report.diff(other)` compares runs; `report.to_checks()` exports
 constraints; `report.to_html()` (`html` extra) renders HTML.
 
 ## 4. Detector selection
 
-The default set runs 31 of 48 registered detectors.
-Use `detectors=[...]` or `onceover.ALL_DETECTORS`.
-`entity_fingerprints` compares row or weight mixes along an axis.
+The default set runs 31 of 49 registered detectors.
+Use `detectors=[...]` to focus a run or `onceover.ALL_DETECTORS` for all. `entity_fingerprints`
+compares entity mixes by rows or weights along an axis.
 
 Install `onceover[kumo]` for `onceover.KumoModel()`.

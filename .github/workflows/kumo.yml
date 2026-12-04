@@ -126,7 +126,7 @@ jobs:
         env:
           ONCEOVER_KUMO_TEST_LIVE: '1'
           ONCEOVER_KUMO_TEST_DEVICE: cpu
-        run: python -m pytest -q addons/kumo/tests -k scores_held_out_rows
+        run: python -m pytest -q addons/kumo/tests
       - uses: actions/upload-artifact@v6
         with:
           name: kumo-${{ matrix.target }}

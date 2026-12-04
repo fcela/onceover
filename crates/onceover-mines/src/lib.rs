@@ -44,6 +44,7 @@ pub mod simpson;
 pub mod slices;
 pub mod surprises;
 pub mod targets;
+pub mod trajectory_slices;
 pub mod views;
 pub use targets::TargetProfile;
 pub use views::{views_pass, ViewsConfig, ViewsOutcome};
