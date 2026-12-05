@@ -469,6 +469,113 @@ impl DgpSpecData {
         format!("{resp} ~ {}", terms.join(" + "))
     }
 
+    pub(crate) fn to_mboostrs_stages(
+        &self,
+        radial_kernel: &str,
+        include_radial: bool,
+        include_tree: bool,
+        tree_maxdepth: usize,
+        max_tree_features: usize,
+    ) -> BTreeMap<String, String> {
+        let mut stages: BTreeMap<String, String> = BTreeMap::new();
+        let feat_map: HashMap<&str, &DgpFeatureSpec> = self
+            .features
+            .iter()
+            .map(|f| (f.feature.as_str(), f))
+            .collect();
+        let col_for = |name: &str| -> String {
+            match feat_map.get(name) {
+                Some(f) if f.transform == "log" => format!("log_{name}"),
+                _ => name.to_string(),
+            }
+        };
+
+        let rhs_of = |formula: String| -> String {
+            formula
+                .split_once('~')
+                .map(|(_, rhs)| rhs.trim().to_string())
+                .unwrap_or(formula)
+        };
+
+        // Stage 1: main (1D terms only)
+        let main_rhs = rhs_of(self.to_mboostrs_formula(
+            false, false, false, false, radial_kernel, None, false, None,
+        ));
+        if !main_rhs.is_empty() {
+            stages.insert("main".to_string(), main_rhs.clone());
+        }
+
+        // Stage 2: pairs (fANOVA interactions + ActiveIndex terms beyond main)
+        let ga2m_rhs = rhs_of(self.to_mboostrs_formula(
+            true, true, false, false, radial_kernel, None, false, None,
+        ));
+        if ga2m_rhs.len() > main_rhs.len() && ga2m_rhs.starts_with(&main_rhs) {
+            let tail = ga2m_rhs[main_rhs.len()..].trim().trim_start_matches('+').trim();
+            if !tail.is_empty() {
+                stages.insert("pairs".to_string(), tail.to_string());
+            }
+        }
+
+        // Stage 3: surface (Kumo-ARD radial basis)
+        if include_radial {
+            let num_vars: Vec<String> = self
+                .features
+                .iter()
+                .filter(|f| f.kind == "numeric")
+                .take(10)
+                .map(|f| col_for(&f.feature))
+                .collect();
+            if num_vars.len() >= 2 {
+                let knots = (self.coverage.n_rows_input / 3).clamp(120, 400);
+                let df_r = (knots / 6).clamp(16, 48);
+                stages.insert(
+                    "surface".to_string(),
+                    format!(
+                        "brad({}, knots={knots}, df={df_r}, scale=True, kernel='{radial_kernel}', centre_method='density', weights=ard)",
+                        num_vars.join(", ")
+                    ),
+                );
+            }
+        }
+
+        // Stage 4: tree (residual btree over higher-order + top ARD features)
+        if include_tree {
+            let mut ranked: Vec<&DgpFeatureSpec> = self.features.iter().collect();
+            ranked.sort_by(|a, b| {
+                b.ard_weight
+                    .partial_cmp(&a.ard_weight)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mut tree_cols: Vec<String> = Vec::new();
+            for v in &self.fidelity.higher_order_features {
+                let c = col_for(v);
+                if !tree_cols.contains(&c) {
+                    tree_cols.push(c);
+                }
+                if tree_cols.len() >= max_tree_features {
+                    break;
+                }
+            }
+            for f in ranked {
+                if tree_cols.len() >= max_tree_features {
+                    break;
+                }
+                let c = col_for(&f.feature);
+                if !tree_cols.contains(&c) {
+                    tree_cols.push(c);
+                }
+            }
+            if tree_cols.len() >= 2 {
+                stages.insert(
+                    "tree".to_string(),
+                    format!("btree({}, maxdepth={tree_maxdepth})", tree_cols.join(", ")),
+                );
+            }
+        }
+
+        stages
+    }
+
     pub(crate) fn to_digest(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
@@ -2160,6 +2267,11 @@ mod tests {
         assert!(f.contains("bbs(bmi, by=smoker, df=10, knots=12, knot_placement='quantile')"));
         let fr = spec.to_mboostrs_formula(false, false, false, true, "matern12", Some("ard"), false, None);
         assert!(fr.contains("brad(age, bmi, knots=333, df=48, scale=True, kernel='matern12', centre_method='density', weights=ard)"));
+        let st = spec.to_mboostrs_stages("matern32", true, true, 5, 12);
+        assert!(st.get("main").unwrap().contains("bmono(age, constraint='increasing')"));
+        assert!(st.get("pairs").unwrap().contains("bbs(bmi, by=smoker"));
+        assert!(st.get("surface").unwrap().starts_with("brad(age, bmi"));
+        assert!(st.get("tree").unwrap().starts_with("btree("));
     }
 
     #[test]

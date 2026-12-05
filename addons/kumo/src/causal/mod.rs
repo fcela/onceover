@@ -438,6 +438,31 @@ impl DgpSpec {
         )
     }
 
+    #[pyo3(signature = (
+        *,
+        radial_kernel="matern32",
+        include_radial=true,
+        include_tree=true,
+        tree_maxdepth=5,
+        max_tree_features=12,
+    ))]
+    fn to_mboostrs_stages(
+        &self,
+        radial_kernel: &str,
+        include_radial: bool,
+        include_tree: bool,
+        tree_maxdepth: usize,
+        max_tree_features: usize,
+    ) -> BTreeMap<String, String> {
+        self.inner.to_mboostrs_stages(
+            radial_kernel,
+            include_radial,
+            include_tree,
+            tree_maxdepth,
+            max_tree_features,
+        )
+    }
+
     #[pyo3(signature = (df, *, include_indices=true))]
     fn apply_transforms(
         &self,
