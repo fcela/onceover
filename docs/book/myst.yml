@@ -63,6 +63,7 @@ project:
         - file: methodology/slice_shifts.ipynb
         - file: methodology/ordered_axis.ipynb
         - file: methodology/kumo_causal_discovery.ipynb
+        - file: methodology/kumo_dgp_specification.ipynb
     - title: Part III — Case studies
       children:
         - file: case_studies/vendor_extract.ipynb

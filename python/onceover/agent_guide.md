@@ -72,4 +72,4 @@ On-request slices: `partition_scagnostics` (standalone `partition_scagnostics(df
 
 The default set runs 31 of 49 registered detectors; use `detectors=[...]` or `onceover.ALL_DETECTORS`. `entity_fingerprints` compares entity mixes by rows or weights along an axis.
 
-With `onceover[kumo]`, `onceover.KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `fitted.sensitivity`, `fitted.intervene`, and `discover_causal_graph`.
+With `onceover[kumo]`, `onceover.KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `fitted.sensitivity`, `fitted.intervene`, `discover_causal_graph`, and `discover_dgp_spec`.

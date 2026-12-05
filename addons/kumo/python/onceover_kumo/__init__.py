@@ -2,22 +2,26 @@
 
 from onceover_kumo._native import (
     CausalGraph,
+    DgpSpec,
     KumoFitted,
     KumoModel,
     KumoReference,
     SensitivityReport,
     discover_causal_graph,
+    discover_dgp_spec,
     inspect_fitted,
     intervene_fitted,
 )
 
 __all__ = [
     "CausalGraph",
+    "DgpSpec",
     "KumoFitted",
     "KumoModel",
     "KumoReference",
     "SensitivityReport",
     "discover_causal_graph",
+    "discover_dgp_spec",
     "inspect_fitted",
     "intervene_fitted",
 ]

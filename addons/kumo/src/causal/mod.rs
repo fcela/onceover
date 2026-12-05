@@ -1,11 +1,12 @@
 //! Pure-Rust causal discovery and experimental-design inspection with thin PyO3 bindings.
 
+pub(crate) mod dgp_spec;
 pub(crate) mod discovery;
 pub(crate) mod doe;
 pub(crate) mod graph;
 pub(crate) mod stats;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use paddock_models::kumo::Task;
@@ -16,6 +17,7 @@ use pyo3::types::{PyBool, PyBytes, PyMapping, PyString};
 use pyo3_polars::PyDataFrame;
 
 use crate::KumoModel;
+use crate::causal::dgp_spec::{DgpSpecData, DgpSpecOptions, run_dgp_spec_discovery};
 use crate::causal::discovery::{CausalOptions, KumoEngineOracle, run_causal_discovery_polars};
 use crate::causal::doe::{
     DEFAULT_INTERVENE_PROBS, DEFAULT_OAT_PROBS, InterventionFactor, InterventionValue,
@@ -321,6 +323,265 @@ pub(crate) fn discover_causal_graph_impl(
         run_causal_discovery_polars(&oracle, &frame, options)
     })?;
     Ok(CausalGraph { inner: data })
+}
+
+/// Structured Data-Generating Process (DGP) specification extracted from Kumo Tabular.
+#[pyclass(module = "onceover_kumo")]
+pub(crate) struct DgpSpec {
+    inner: DgpSpecData,
+}
+
+#[pymethods]
+impl DgpSpec {
+    #[getter]
+    fn target(&self) -> &str {
+        &self.inner.target
+    }
+
+    #[getter]
+    fn all_features(&self) -> Vec<String> {
+        self.inner.all_features.clone()
+    }
+
+    #[getter]
+    fn selected_features(&self) -> Vec<String> {
+        self.inner.selected_features.clone()
+    }
+
+    #[getter]
+    fn dropped_features(&self) -> Vec<String> {
+        self.inner.dropped_features.clone()
+    }
+
+    #[getter]
+    fn features(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .features_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn interactions(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .interactions_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn indices(&self) -> PyResult<PyDataFrame> {
+        self.inner
+            .indices_frame()
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    #[getter]
+    fn ard_weights(&self) -> BTreeMap<String, f64> {
+        self.inner.ard_weights_map()
+    }
+
+    #[getter]
+    fn distribution<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let json = serde_json::to_string(&self.inner.distribution)
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+        py.import("json")?.call_method1("loads", (json,))
+    }
+
+    #[getter]
+    fn fidelity<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let json = serde_json::to_string(&self.inner.fidelity)
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+        py.import("json")?.call_method1("loads", (json,))
+    }
+
+    #[getter]
+    fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let json = serde_json::to_string(&self.inner.coverage)
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+        py.import("json")?.call_method1("loads", (json,))
+    }
+
+    #[pyo3(signature = (
+        *,
+        include_interactions=true,
+        include_indices=false,
+        include_residual_tree=false,
+        include_radial=false,
+        radial_kernel="matern32",
+        radial_weights=None,
+        use_target_transform=false,
+        response=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn to_mboostrs_formula(
+        &self,
+        include_interactions: bool,
+        include_indices: bool,
+        include_residual_tree: bool,
+        include_radial: bool,
+        radial_kernel: &str,
+        radial_weights: Option<&str>,
+        use_target_transform: bool,
+        response: Option<&str>,
+    ) -> String {
+        self.inner.to_mboostrs_formula(
+            include_interactions,
+            include_indices,
+            include_residual_tree,
+            include_radial,
+            radial_kernel,
+            radial_weights,
+            use_target_transform,
+            response,
+        )
+    }
+
+    #[pyo3(signature = (df, *, include_indices=true))]
+    fn apply_transforms(
+        &self,
+        df: &Bound<'_, PyAny>,
+        include_indices: bool,
+    ) -> PyResult<PyDataFrame> {
+        let frame = extract_dataframe(df, "df")?;
+        self.inner
+            .apply_transforms(&frame, include_indices)
+            .map(PyDataFrame)
+            .map_err(polars_error)
+    }
+
+    fn to_digest(&self) -> String {
+        self.inner.to_digest()
+    }
+
+    fn to_json(&self) -> PyResult<String> {
+        self.inner
+            .to_json()
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))
+    }
+
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let json = self
+            .inner
+            .to_json()
+            .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+        py.import("json")?.call_method1("loads", (json,))
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_digest()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn discover_dgp_spec_impl(
+    model: &KumoModel,
+    py: Python<'_>,
+    df: &Bound<'_, PyAny>,
+    target: &str,
+    features: Option<Vec<String>>,
+    num_estimators: usize,
+    max_rows: usize,
+    seed: u64,
+    include_interactions: bool,
+    include_indices: bool,
+    max_features: usize,
+    max_interactions: usize,
+    max_indices: usize,
+    shadow_factor: f64,
+    min_sensitivity: f64,
+    min_interaction_share: f64,
+    ale_bins: usize,
+    ale2_bins: usize,
+) -> PyResult<DgpSpec> {
+    model.require_regression()?;
+    let frame = extract_dataframe(df, "df")?;
+    let opts = DgpSpecOptions {
+        num_estimators: num_estimators.max(1),
+        max_rows: max_rows.max(32),
+        seed,
+        include_interactions,
+        include_indices,
+        max_features: max_features.max(1),
+        max_interactions,
+        max_indices,
+        shadow_factor: shadow_factor.max(1.0),
+        min_sensitivity: min_sensitivity.max(0.0),
+        min_interaction_share: min_interaction_share.max(0.0),
+        ale_bins: ale_bins.clamp(4, 30),
+        ale2_bins: ale2_bins.clamp(3, 10),
+    };
+    let engine = Arc::clone(&model.engine);
+    let target_owned = target.to_string();
+    let data =
+        py.detach(move || run_dgp_spec_discovery(engine, &frame, &target_owned, features, opts))?;
+    Ok(DgpSpec { inner: data })
+}
+
+/// Standalone function wrapper for `KumoModel.discover_dgp_spec(...)`.
+#[pyfunction]
+#[pyo3(signature = (
+    model,
+    df,
+    target,
+    features=None,
+    *,
+    num_estimators=4,
+    max_rows=1500,
+    seed=0,
+    include_interactions=true,
+    include_indices=true,
+    max_features=25,
+    max_interactions=8,
+    max_indices=2,
+    shadow_factor=2.0,
+    min_sensitivity=0.025,
+    min_interaction_share=0.005,
+    ale_bins=12,
+    ale2_bins=5,
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn discover_dgp_spec(
+    py: Python<'_>,
+    model: PyRef<'_, KumoModel>,
+    df: &Bound<'_, PyAny>,
+    target: &str,
+    features: Option<Vec<String>>,
+    num_estimators: usize,
+    max_rows: usize,
+    seed: u64,
+    include_interactions: bool,
+    include_indices: bool,
+    max_features: usize,
+    max_interactions: usize,
+    max_indices: usize,
+    shadow_factor: f64,
+    min_sensitivity: f64,
+    min_interaction_share: f64,
+    ale_bins: usize,
+    ale2_bins: usize,
+) -> PyResult<DgpSpec> {
+    discover_dgp_spec_impl(
+        &model,
+        py,
+        df,
+        target,
+        features,
+        num_estimators,
+        max_rows,
+        seed,
+        include_interactions,
+        include_indices,
+        max_features,
+        max_interactions,
+        max_indices,
+        shadow_factor,
+        min_sensitivity,
+        min_interaction_share,
+        ale_bins,
+        ale2_bins,
+    )
 }
 
 /// Standalone function wrapper for `KumoFitted.sensitivity(...)`.

@@ -13,9 +13,11 @@ from polars.testing import assert_frame_equal
 
 from onceover_kumo import (
     CausalGraph,
+    DgpSpec,
     KumoModel,
     SensitivityReport,
     discover_causal_graph,
+    discover_dgp_spec,
     inspect_fitted,
     intervene_fitted,
 )
@@ -36,9 +38,11 @@ from onceover_kumo._native import (
 def test_public_symbols_come_directly_from_native_rust():
     for obj in (
         CausalGraph,
+        DgpSpec,
         KumoModel,
         SensitivityReport,
         discover_causal_graph,
+        discover_dgp_spec,
         inspect_fitted,
         intervene_fitted,
     ):
@@ -289,3 +293,74 @@ def test_live_target_focused_acceleration_on_wide_table():
     assert set(graph.parents("X6")) == {"X4", "X5"}
     assert len(graph.coverage["target_pruned_columns"]) >= 14
     assert graph.coverage["kumo_fits"] < 120
+
+
+def test_live_discover_dgp_spec_glass_box_and_noise_pruning():
+    model = _live_model()
+    rng = random.Random(707)
+    n = 480
+    x_lin = [rng.uniform(-2.0, 2.0) for _ in range(n)]
+    x_mono = [rng.uniform(-1.5, 1.5) for _ in range(n)]
+    cat = [rng.choice(["low", "high"]) for _ in range(n)]
+    n1 = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    n2 = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    n3 = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    y = [
+        2.0 * a + 1.4 * math.exp(0.7 * b) + (3.5 * b if c == "high" else 0.0) + rng.gauss(0.0, 0.25)
+        for a, b, c in zip(x_lin, x_mono, cat)
+    ]
+    df = pl.DataFrame(
+        {"x_lin": x_lin, "x_mono": x_mono, "cat": cat, "n1": n1, "n2": n2, "n3": n3, "y": y}
+    )
+
+    spec = model.discover_dgp_spec(df, "y", num_estimators=2, max_rows=480, seed=0)
+    assert isinstance(spec, DgpSpec)
+    assert spec.target == "y"
+    assert set(spec.selected_features) == {"x_lin", "x_mono", "cat"}
+    assert set(spec.dropped_features) == {"n1", "n2", "n3"}
+
+    # Varying-coefficient interaction x_mono x cat must be detected
+    inter_pairs = {(r["var1"], r["var2"]) for r in spec.interactions.iter_rows(named=True)}
+    assert ("x_mono", "cat") in inter_pairs
+    assert spec.fidelity["r2_ga2m"] > 0.90
+    assert spec.fidelity["r2_ga2m"] > spec.fidelity["r2_additive"]
+
+    # Formula & transforms & serialization
+    formula = spec.to_mboostrs_formula(include_interactions=True)
+    assert formula.startswith("y ~ ")
+    assert "by=cat" in formula
+    assert set(spec.ard_weights.keys()) == {"x_lin", "x_mono", "cat"}
+    assert "Kumo DGP Specification" in spec.to_digest()
+    assert spec.to_dict()["target"] == "y"
+    assert len(spec.to_json()) > 100
+
+    # Standalone function wrapper
+    spec2 = discover_dgp_spec(model, df, "y", num_estimators=2, max_rows=480, seed=0)
+    assert spec2.selected_features == spec.selected_features
+
+
+def test_live_discover_dgp_spec_higher_order_active_subspace():
+    model = _live_model()
+    rng = random.Random(808)
+    n = 500
+    x1 = [rng.uniform(-2.0, 2.0) for _ in range(n)]
+    x2 = [rng.uniform(-2.0, 2.0) for _ in range(n)]
+    x3 = [rng.uniform(-2.0, 2.0) for _ in range(n)]
+    noise = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    y = [
+        math.sin(1.8 * (0.7 * a + 0.7 * b - 0.5 * c)) + rng.gauss(0.0, 0.1)
+        for a, b, c in zip(x1, x2, x3)
+    ]
+    df = pl.DataFrame({"x1": x1, "x2": x2, "x3": x3, "noise": noise, "y": y})
+
+    spec = model.discover_dgp_spec(df, "y", num_estimators=2, max_rows=500, seed=0)
+    assert set(spec.selected_features) == {"x1", "x2", "x3"}
+    assert "noise" in spec.dropped_features
+    assert spec.fidelity["r2_ga2m"] < 0.96
+    assert spec.indices.height >= 1
+    assert spec.indices["index_name"][0] == "as_z1"
+
+    transformed = spec.apply_transforms(df, include_indices=True)
+    assert "as_z1" in transformed.columns
+    f_idx = spec.to_mboostrs_formula(include_interactions=True, include_indices=True)
+    assert "bbs(as_z1" in f_idx

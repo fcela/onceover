@@ -174,6 +174,30 @@ confounders) are left undirected rather than guessed. Results are
 observational causal hypotheses and should be verified with domain
 knowledge or intervention.
 
+## Discover a DGP specification (`discover_dgp_spec`)
+
+To translate Kumo's learned conditional distribution into a compact,
+explainable statistical model specification (for example, an `mboostrs`
+GAM/GA2M formula), call `model.discover_dgp_spec(df, target=...)`:
+
+```python
+model = onceover.KumoModel()
+spec = model.discover_dgp_spec(train, target="charges")
+print(spec.to_digest())
+print(spec.features)       # per-feature shapes, transforms, learners, ARD weights
+print(spec.interactions)   # ranked 2nd-order ALE / varying-coefficient pairs
+print(spec.fidelity)       # glass-box ceiling: r2_additive, r2_ga2m
+formula = spec.to_mboostrs_formula(include_interactions=True)
+train_aug = spec.apply_transforms(train, include_indices=True)
+```
+
+In a single KV-cached pass, `discover_dgp_spec` runs five layers:
+1. Shadow-null OAT/ICE screening to drop noise predictors while keeping pure-interaction variables.
+2. Two-fold OOF conditional quantile diagnostics (variance-mean slope, tail ratio, heteroscedasticity, family hint).
+3. On-manifold 1D ALE curves for linearity, log-input linearization, monotonicity, quantile-knot safety, and ARD relevance weights.
+4. Targeted pairwise fANOVA (2nd-order ALE and numeric×categorical varying coefficients) with an upfront glass-box fidelity certificate (`r2_additive`, `r2_ga2m`).
+5. Sparse active-subspace derived indices (`as_z1`, `as_z2`) when `r2_ga2m < 0.96`.
+
 ## What the result measures
 
 The seed determines a uniform sample and split of eligible row positions.

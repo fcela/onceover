@@ -257,6 +257,7 @@ for in-process Kumo Tabular inference (Metal, CUDA, or native Rust CPU):
 - `KumoModel(task="classification").classify(context, query, ...)` — class labels and `probability::<label>` columns.
 - `fitted.sensitivity(baseline, ...)` and `fitted.intervene(baseline, {...})` — one-at-a-time (OAT) / ICE sensitivity screening and multi-factor interventional experimental designs on a fitted context.
 - `model.discover_causal_graph(df, ...)` — five-stage observational causal discovery (OAT/ICE Markov-blanket screening with shadow nulls, PC-stable on-manifold CRPS/log-loss CI pruning, domain priors + Conservative PC colliders + Meek R1–R4, cross-fitted ANM / location-scale RBF-HSIC orientation, and clean parent-only structural mechanism readout). See the [methodology chapter](docs/book/methodology/kumo_causal_discovery.ipynb) and [case studies](docs/book/case_studies/kumo_causal_cases.ipynb).
+- `model.discover_dgp_spec(df, target, ...)` — five-layer DGP specification discovery (shadow-null OAT/ICE screening, 2-fold OOF quantile distribution diagnosis, 1D on-manifold ALE shapes/transforms/ARD weights, targeted pairwise fANOVA with upfront $R^2_{\text{GA2M}}$ glass-box fidelity certificate, and sparse active-subspace derived indices) compiling directly to `mboostrs` formulas via `spec.to_mboostrs_formula(...)` and `spec.apply_transforms(df)`. See the [DGP specification methodology chapter](docs/book/methodology/kumo_dgp_specification.ipynb).
 
 ## Working on this repository
 

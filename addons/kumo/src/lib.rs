@@ -468,6 +468,70 @@ impl KumoModel {
             compute_mechanisms,
         )
     }
+
+    /// Discover a structured Data-Generating Process (DGP) specification for `target`.
+    #[pyo3(signature = (
+        df,
+        target,
+        features=None,
+        *,
+        num_estimators=4,
+        max_rows=1500,
+        seed=0,
+        include_interactions=true,
+        include_indices=true,
+        max_features=25,
+        max_interactions=8,
+        max_indices=2,
+        shadow_factor=2.0,
+        min_sensitivity=0.025,
+        min_interaction_share=0.005,
+        ale_bins=12,
+        ale2_bins=5,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn discover_dgp_spec(
+        &self,
+        py: Python<'_>,
+        df: &Bound<'_, PyAny>,
+        target: &str,
+        features: Option<Vec<String>>,
+        num_estimators: usize,
+        max_rows: usize,
+        seed: u64,
+        include_interactions: bool,
+        include_indices: bool,
+        max_features: usize,
+        max_interactions: usize,
+        max_indices: usize,
+        shadow_factor: f64,
+        min_sensitivity: f64,
+        min_interaction_share: f64,
+        ale_bins: usize,
+        ale2_bins: usize,
+    ) -> PyResult<causal::DgpSpec> {
+        self.require_regression()?;
+        causal::discover_dgp_spec_impl(
+            self,
+            py,
+            df,
+            target,
+            features,
+            num_estimators,
+            max_rows,
+            seed,
+            include_interactions,
+            include_indices,
+            max_features,
+            max_interactions,
+            max_indices,
+            shadow_factor,
+            min_sensitivity,
+            min_interaction_share,
+            ale_bins,
+            ale2_bins,
+        )
+    }
 }
 
 impl KumoModel {
@@ -575,8 +639,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<fitted::KumoFitted>()?;
     module.add_class::<reference::KumoReference>()?;
     module.add_class::<causal::CausalGraph>()?;
+    module.add_class::<causal::DgpSpec>()?;
     module.add_class::<causal::SensitivityReport>()?;
     module.add_function(wrap_pyfunction!(causal::discover_causal_graph, module)?)?;
+    module.add_function(wrap_pyfunction!(causal::discover_dgp_spec, module)?)?;
     module.add_function(wrap_pyfunction!(causal::inspect_fitted, module)?)?;
     module.add_function(wrap_pyfunction!(causal::intervene_fitted, module)?)?;
     module.add_function(wrap_pyfunction!(causal::_hsic_rbf_gamma, module)?)?;
