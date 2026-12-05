@@ -2,9 +2,9 @@
 
 ## TL;DR
 
-Latest change `2a197c7` (2026-12-04), Add native Rust Kumo causal discovery, experimental design, and release onceove…: compared with `2619eb9`, 0 total metrics better, 0 worse, 0 worse and accepted.
+Latest change `cd952d0` (2026-12-04), feat(kumo): add pure-Rust discover_dgp_spec and DGP specification methodology c…: compared with `2a197c7`, 0 total metrics better, 0 worse, 0 worse and accepted.
 
-| measure | latest (`2a197c7`) | previous (`2619eb9`) | first recorded (`1618886`) |
+| measure | latest (`cd952d0`) | previous (`2a197c7`) | first recorded (`1618886`) |
 |---|---:|---:|---:|
 | Must-tier reference facts stated in the 4,000-character digest | 15 of 19 (unchanged) | 15 of 19 | 7 of 11 |
 | Must-tier reference facts stated in the 4,000-character digest, target mode | 17 of 19 (unchanged) | 17 of 19 | 7 of 11 |
@@ -22,7 +22,7 @@ Accepted regressions: none.
 
 Hard lines: none breached — no statement failed or errored in verification, and no must-tier reference fact was lost from the 4,000-character digest.
 
-53 change(s) recorded. Latest: `2a197c7` (2026-12-04), onceover 0.1.12, seeds [0].
+54 change(s) recorded. Latest: `cd952d0` (2026-12-04), onceover 0.1.12, seeds [0].
 
 Each row is one change on main, newest first. A value is followed, in parentheses, by its movement against the change before it, with `better` or `worse` when the metric has a direction. Seconds are compared only between rows produced on the same platform.
 
@@ -40,6 +40,7 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-04 | `cd952d0` | feat(kumo): add pure-Rust discover_dgp_spec and DGP specification met… | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 9.733 (+0.006) |
 | 2026-12-04 | `2a197c7` | Add native Rust Kumo causal discovery, experimental design, and relea… | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 9.727 |
 | 2026-12-04 | `2619eb9` | Merge pull request #481 from fcela/feat/trajectory-slices | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 11.403 |
 | 2026-12-03 | `9f32c23` | Merge pull request #480 from fcela/feat/kumo-reference-classification | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 9.856 |
@@ -94,9 +95,9 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 | 2026-11-15 | `ca275fd` | Merge pull request #323 from fcela/feat/317-gate-history-report | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 13.385 |
 | 2026-11-15 | `1618886` | Merge pull request #320 from fcela/fix/295-agent-token-economy | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 6.859 |
 
-## Latest change: `2a197c7` Add native Rust Kumo causal discovery, experimental design, and release onceover-kumo 0.1.3
+## Latest change: `cd952d0` feat(kumo): add pure-Rust discover_dgp_spec and DGP specification methodology chapter
 
-Compared with `2619eb9`: 0 total metrics better, 0 worse, 0 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
+Compared with `2a197c7`: 0 total metrics better, 0 worse, 0 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
 
 ### Better
 
@@ -114,7 +115,7 @@ None.
 
 Oldest on the left. A value in a column is followed by its movement against the column before it.
 
-| metric | reading | `0320a87` | `85b1ead` | `56a32c8` | `797f183` | `7c4a186` | `9f32c23` | `2619eb9` | `2a197c7` |
+| metric | reading | `85b1ead` | `56a32c8` | `797f183` | `7c4a186` | `9f32c23` | `2619eb9` | `2a197c7` | `cd952d0` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | planted.planted | information only | 76 | 76 | 76 | 76 | 76 | 76 | 76 | 76 |
 | planted.found_full | higher is better | 61 | 61 | 61 | 61 | 61 | 61 | 61 | 61 |
@@ -165,8 +166,8 @@ Oldest on the left. A value in a column is followed by its movement against the 
 | truth.error | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.ok | information only | 1090 | 1090 | 1090 | 1090 | 1090 | 1090 | 1090 | 1090 |
 | truth.not_checkable | information only | 1225 | 1225 | 1225 | 1225 | 1225 | 1225 | 1225 | 1225 |
-| cost.profile_seconds | lower is better | 9.664 | 13.39 | 13.608 (+0.218) | 9.794 | 13.146 | 9.856 | 11.403 | 9.727 |
-| cost.json_chars | information only | 3573136 (+3040) | 3573136 | 3573136 | 3573136 | 3573136 | 3573136 | 3576096 (+2960) | 3576096 |
+| cost.profile_seconds | lower is better | 13.39 | 13.608 (+0.218) | 9.794 | 13.146 | 9.856 | 11.403 | 9.727 | 9.733 (+0.006) |
+| cost.json_chars | information only | 3573136 | 3573136 | 3573136 | 3573136 | 3573136 | 3576096 (+2960) | 3576096 | 3576096 |
 | cost.findings | information only | 1038 | 1038 | 1038 | 1038 | 1038 | 1038 | 1038 | 1038 |
 | weighted.must_total | information only | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | weighted.must_4k | higher is better | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -182,33 +183,33 @@ Oldest on the left. A value in a column is followed by its movement against the 
 
 | dataset | kind | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.39 |
-| bank-marketing | tabular, mixed types | 3 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 1.7 |
-| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.105 |
-| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.685 |
-| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.289 |
-| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 2 | 0 | 0 | 0.393 |
-| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 30 | 0 | 0 | 0.142 |
-| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.599 |
-| congressional-voting | categorical votes | 1 | - | - | - | 1 | 14 | 0 | 0 | 0.045 |
-| adventureworks | sales orders | 0 | - | - | - | 3 | 33 | 0 | 0 | 1.659 |
+| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.381 |
+| bank-marketing | tabular, mixed types | 3 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 1.706 |
+| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.102 |
+| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.684 |
+| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.271 |
+| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 2 | 0 | 0 | 0.396 |
+| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 30 | 0 | 0 | 0.141 |
+| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.598 |
+| congressional-voting | categorical votes | 1 | - | - | - | 1 | 14 | 0 | 0 | 0.044 |
+| adventureworks | sales orders | 0 | - | - | - | 3 | 33 | 0 | 0 | 1.666 |
 | nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.067 |
-| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.124 |
-| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.102 |
-| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.122 |
+| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.148 |
+| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.104 |
+| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.123 |
 | soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 23 | 0 | 0 | 0.2 |
-| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 24 | 0 | 0 | 0.184 |
-| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 32 | 0 | 0 | 0.402 |
+| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 24 | 0 | 0 | 0.185 |
+| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 32 | 0 | 0 | 0.405 |
 | gse15258-expression (held out) | wide table, 86 samples x 5,006 columns | - | 1 | 1 | 0 | - | - | - | - | - |
-| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.141 |
+| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.14 |
 | planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.116 |
 | daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.025 |
 | dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.069 |
 | daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.016 |
-| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.024 |
+| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.025 |
 | messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.011 |
 | weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.032 |
-| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.028 |
+| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.027 |
 
 ## Held-out datasets
 
@@ -216,6 +217,7 @@ These datasets are scored and left out of the pass/fail comparison. A gain on th
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-04 | `cd952d0` | feat(kumo): add pure-Rust discover_dgp_spec and DGP specification met… | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 0.949 (+0.006) |
 | 2026-12-04 | `2a197c7` | Add native Rust Kumo causal discovery, experimental design, and relea… | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 0.943 |
 | 2026-12-04 | `2619eb9` | Merge pull request #481 from fcela/feat/trajectory-slices | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 1.062 |
 | 2026-12-03 | `9f32c23` | Merge pull request #480 from fcela/feat/kumo-reference-classification | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 0.945 |
