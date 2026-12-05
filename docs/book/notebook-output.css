@@ -1,3 +1,10 @@
+/* Hide the MyST footer badge. */
+.myst-made-with-myst,
+a.myst-made-with-myst,
+[class*="made-with-myst"] {
+  display: none !important;
+}
+
 /* Preserve output line breaks and indentation, then wrap to the reading pane. */
 article pre.myst-jp-stream-output,
 article pre.myst-jp-plain-text-output {

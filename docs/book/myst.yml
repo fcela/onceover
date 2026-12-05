@@ -2,6 +2,7 @@ version: 1
 project:
   id: 0f1a17c0-b5ee-4a96-9c3b-90ec4871a05f
   title: onceover
+  subtitle: "Version 0.1.12 · onceover-kumo 0.1.3"
   description: Rust profiler for Polars DataFrames with column summaries, relationship findings, and search coverage.
   keywords: [data-profiling, polars, data-quality, functional-dependencies, rust]
   github: https://github.com/fcela/onceover
@@ -98,5 +99,6 @@ site:
   # release newer than the installed MyST CLI can render.
   template: https://github.com/jupyter-book/myst-theme/releases/download/myst-to-react%401.4.1/book-theme.zip
   options:
+    logo_text: "onceover 0.1.12"
     hide_search: false
     style: notebook-output.css
