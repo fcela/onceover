@@ -290,10 +290,14 @@ pub(crate) fn append_batch(
     Ok(())
 }
 
+pub(crate) fn quantile_column_name(level: f64) -> String {
+    format!("q{level}")
+}
+
 /// The prediction frame: `mean`, then one `q<level>` column per requested level.
 pub(crate) fn to_frame(columns: Vec<Vec<f64>>, quantiles: &[f64]) -> PolarsResult<DataFrame> {
     let mut names = vec!["mean".to_string()];
-    names.extend(quantiles.iter().map(|level| format!("q{level}")));
+    names.extend(quantiles.iter().map(|&level| quantile_column_name(level)));
     DataFrame::new_infer_height(
         names
             .into_iter()

@@ -3,6 +3,7 @@
 mod causal;
 mod classification;
 mod cpu;
+mod epicl;
 mod fitted;
 mod prediction;
 mod reference;
@@ -21,6 +22,7 @@ use tokio::runtime::{Builder, Runtime};
 #[pyclass(module = "onceover_kumo")]
 pub(crate) struct KumoModel {
     pub(crate) engine: Arc<Engine>,
+    pub(crate) model_path: PathBuf,
     pub(crate) device: &'static str,
     pub(crate) task: Task,
 }
@@ -172,12 +174,13 @@ impl KumoModel {
             let runtime = Builder::new_current_thread()
                 .build()
                 .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
-            let (model, device) = load(model_path, gpu, kernel_pack, device)?;
+            let (model, device) = load(model_path.clone(), gpu, kernel_pack, device)?;
             Ok(Self {
                 engine: Arc::new(Engine {
                     model: Mutex::new(model),
                     runtime,
                 }),
+                model_path,
                 device,
                 task: expected_task,
             })
@@ -532,6 +535,29 @@ impl KumoModel {
             ale2_bins,
         )
     }
+
+    /// Attach the pure-Rust 2-layer EpICL warped Student-t head onto this model's
+    /// frozen Kumo-Tabular Small regression trunk.
+    #[pyo3(signature = (head_path=None, *, latent=false, copula=true, endpoint=None))]
+    fn epicl(
+        &self,
+        py: Python<'_>,
+        head_path: Option<PathBuf>,
+        latent: bool,
+        copula: bool,
+        endpoint: Option<&str>,
+    ) -> PyResult<epicl::EpICLModel> {
+        self.require_regression()?;
+        let head_dir: PathBuf = match head_path {
+            Some(path) if path.is_dir() => path,
+            local_path => py
+                .import("onceover_kumo._checkpoint")?
+                .call_method1("epicl_checkpoint_path", (endpoint, local_path, latent))?
+                .extract()?,
+        };
+        let kumo_dir = self.model_path.clone();
+        py.detach(move || epicl::EpICLModel::from_paths(&kumo_dir, &head_dir, copula))
+    }
 }
 
 impl KumoModel {
@@ -636,6 +662,8 @@ fn load_gpu(_path: PathBuf, _gpu: usize, _kernel_pack: Option<PathBuf>) -> PyRes
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("_embedded_cuda", cfg!(feature = "embedded-cuda"))?;
     module.add_class::<KumoModel>()?;
+    module.add_class::<epicl::EpICLModel>()?;
+    module.add_class::<epicl::EpICLFitted>()?;
     module.add_class::<fitted::KumoFitted>()?;
     module.add_class::<reference::KumoReference>()?;
     module.add_class::<causal::CausalGraph>()?;

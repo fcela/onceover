@@ -2,7 +2,7 @@ version: 1
 project:
   id: 0f1a17c0-b5ee-4a96-9c3b-90ec4871a05f
   title: onceover
-  subtitle: "Version 0.1.12 · onceover-kumo 0.1.4"
+  subtitle: "Version 0.1.13 · onceover-kumo 0.1.5"
   description: Rust profiler for Polars DataFrames with column summaries, relationship findings, and search coverage.
   keywords: [data-profiling, polars, data-quality, functional-dependencies, rust]
   github: https://github.com/fcela/onceover
@@ -65,11 +65,13 @@ project:
         - file: methodology/ordered_axis.ipynb
         - file: methodology/kumo_causal_discovery.ipynb
         - file: methodology/kumo_dgp_specification.ipynb
+        - file: methodology/kumo_epicl.ipynb
     - title: Part III — Case studies
       children:
         - file: case_studies/vendor_extract.ipynb
         - file: case_studies/kumo_invoice_anomalies.ipynb
         - file: case_studies/kumo_causal_cases.ipynb
+        - file: case_studies/kumo_epicl_cases.ipynb
         - file: case_studies/feature_trimming.ipynb
         - file: case_studies/churn_shift.ipynb
         - file: case_studies/delivery_drift.ipynb
@@ -99,6 +101,6 @@ site:
   # release newer than the installed MyST CLI can render.
   template: https://github.com/jupyter-book/myst-theme/releases/download/myst-to-react%401.4.1/book-theme.zip
   options:
-    logo_text: "onceover 0.1.12"
+    logo_text: "onceover 0.1.13"
     hide_search: false
     style: notebook-output.css

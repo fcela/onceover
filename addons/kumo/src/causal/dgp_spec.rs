@@ -499,7 +499,14 @@ impl DgpSpecData {
 
         // Stage 1: main (1D terms only)
         let main_rhs = rhs_of(self.to_mboostrs_formula(
-            false, false, false, false, radial_kernel, None, false, None,
+            false,
+            false,
+            false,
+            false,
+            radial_kernel,
+            None,
+            false,
+            None,
         ));
         if !main_rhs.is_empty() {
             stages.insert("main".to_string(), main_rhs.clone());
@@ -507,10 +514,20 @@ impl DgpSpecData {
 
         // Stage 2: pairs (fANOVA interactions + ActiveIndex terms beyond main)
         let ga2m_rhs = rhs_of(self.to_mboostrs_formula(
-            true, true, false, false, radial_kernel, None, false, None,
+            true,
+            true,
+            false,
+            false,
+            radial_kernel,
+            None,
+            false,
+            None,
         ));
         if ga2m_rhs.len() > main_rhs.len() && ga2m_rhs.starts_with(&main_rhs) {
-            let tail = ga2m_rhs[main_rhs.len()..].trim().trim_start_matches('+').trim();
+            let tail = ga2m_rhs[main_rhs.len()..]
+                .trim()
+                .trim_start_matches('+')
+                .trim();
             if !tail.is_empty() {
                 stages.insert("pairs".to_string(), tail.to_string());
             }
@@ -580,10 +597,7 @@ impl DgpSpecData {
         let mut out = String::new();
         out.push_str(&format!(
             "Kumo DGP Specification for `{}` ({} -> {} features, {} dropped)\n",
-            self.target,
-            self.coverage.p_input,
-            self.coverage.p_selected,
-            self.coverage.p_dropped
+            self.target, self.coverage.p_input, self.coverage.p_selected, self.coverage.p_dropped
         ));
         out.push_str(&format!(
             "  Fidelity ceiling: R²_add = {:.3}, R²_GA2M = {:.3} ({})\n",
@@ -724,7 +738,11 @@ fn bilinear_interp(x1: f64, x2: f64, e1: &[f64], e2: &[f64], z: &[Vec<f64>]) -> 
     } else {
         let hi = e1.partition_point(|&v| v < x1).clamp(1, n1 - 1);
         let lo = hi - 1;
-        (lo, hi, ((x1 - e1[lo]) / (e1[hi] - e1[lo]).max(1e-12)).clamp(0.0, 1.0))
+        (
+            lo,
+            hi,
+            ((x1 - e1[lo]) / (e1[hi] - e1[lo]).max(1e-12)).clamp(0.0, 1.0),
+        )
     };
     let (j0, j1, t2) = if x2 <= e2[0] {
         (0, 0, 0.0)
@@ -733,7 +751,11 @@ fn bilinear_interp(x1: f64, x2: f64, e1: &[f64], e2: &[f64], z: &[Vec<f64>]) -> 
     } else {
         let hi = e2.partition_point(|&v| v < x2).clamp(1, n2 - 1);
         let lo = hi - 1;
-        (lo, hi, ((x2 - e2[lo]) / (e2[hi] - e2[lo]).max(1e-12)).clamp(0.0, 1.0))
+        (
+            lo,
+            hi,
+            ((x2 - e2[lo]) / (e2[hi] - e2[lo]).max(1e-12)).clamp(0.0, 1.0),
+        )
     };
     let z00 = z[i0][j0];
     let z10 = z[i1][j0];
@@ -1168,9 +1190,7 @@ pub(crate) fn run_dgp_spec_discovery(
     }
 
     // Filter to rows with finite target
-    let target_f64 = target_col
-        .cast(&DataType::Float64)
-        .map_err(polars_error)?;
+    let target_f64 = target_col.cast(&DataType::Float64).map_err(polars_error)?;
     let valid_idx: Vec<u32> = target_f64
         .f64()
         .map_err(polars_error)?
@@ -1466,7 +1486,9 @@ pub(crate) fn run_dgp_spec_discovery(
     let base_ale_cells = cells(&base_ale, &selected_features, &sel_labels)?;
     let n_ale = base_ale_cells.len();
 
-    let f_kumo_base = fitted_main.query(base_ale_cells.clone(), &[median_level])?.remove(0);
+    let f_kumo_base = fitted_main
+        .query(base_ale_cells.clone(), &[median_level])?
+        .remove(0);
 
     let mut feature_specs = Vec::with_capacity(selected_features.len());
     let mut ale1_at: HashMap<String, Vec<f64>> = HashMap::new();
@@ -1724,8 +1746,7 @@ pub(crate) fn run_dgp_spec_discovery(
                     let mut c_sum = vec![vec![0.0f64; k2]; k1];
                     let mut c_cnt = vec![vec![0.0f64; k2]; k1];
                     for r in 0..n2 {
-                        let d12 =
-                            pred[r] - pred[n2 + r] - pred[2 * n2 + r] + pred[3 * n2 + r];
+                        let d12 = pred[r] - pred[n2 + r] - pred[2 * n2 + r] + pred[3 * n2 + r];
                         c_sum[b1[r] - 1][b2[r] - 1] += d12;
                         c_cnt[b1[r] - 1][b2[r] - 1] += 1.0;
                     }
@@ -1757,10 +1778,8 @@ pub(crate) fn run_dgp_spec_discovery(
                         for ii in 0..=k1 {
                             let rw: f64 = w_grid[ii].iter().sum();
                             if rw > 0.0 {
-                                let rm: f64 = (0..=k2)
-                                    .map(|jj| z[ii][jj] * w_grid[ii][jj])
-                                    .sum::<f64>()
-                                    / rw;
+                                let rm: f64 =
+                                    (0..=k2).map(|jj| z[ii][jj] * w_grid[ii][jj]).sum::<f64>() / rw;
                                 for jj in 0..=k2 {
                                     z[ii][jj] -= rm;
                                 }
@@ -1769,10 +1788,8 @@ pub(crate) fn run_dgp_spec_discovery(
                         for jj in 0..=k2 {
                             let cw: f64 = (0..=k1).map(|ii| w_grid[ii][jj]).sum();
                             if cw > 0.0 {
-                                let cm: f64 = (0..=k1)
-                                    .map(|ii| z[ii][jj] * w_grid[ii][jj])
-                                    .sum::<f64>()
-                                    / cw;
+                                let cm: f64 =
+                                    (0..=k1).map(|ii| z[ii][jj] * w_grid[ii][jj]).sum::<f64>() / cw;
                                 for ii in 0..=k1 {
                                     z[ii][jj] -= cm;
                                 }
@@ -1877,8 +1894,7 @@ pub(crate) fn run_dgp_spec_discovery(
                             run += lm - g_means[k];
                             lv_acc.push(run);
                         }
-                        let mask_idx: Vec<usize> =
-                            (0..n2).filter(|&r| cats[r] == lv).collect();
+                        let mask_idx: Vec<usize> = (0..n2).filter(|&r| cats[r] == lv).collect();
                         let at_lv: Vec<f64> = mask_idx
                             .iter()
                             .map(|&r| interp_1d(x[r], &e, &lv_acc))
@@ -2265,10 +2281,23 @@ mod tests {
         assert!(f.contains("bols(smoker)"));
         // 5 levels -> min_df = 2*(5-1)+2 = 10 >= 8 unpenalized null space!
         assert!(f.contains("bbs(bmi, by=smoker, df=10, knots=12, knot_placement='quantile')"));
-        let fr = spec.to_mboostrs_formula(false, false, false, true, "matern12", Some("ard"), false, None);
+        let fr = spec.to_mboostrs_formula(
+            false,
+            false,
+            false,
+            true,
+            "matern12",
+            Some("ard"),
+            false,
+            None,
+        );
         assert!(fr.contains("brad(age, bmi, knots=333, df=48, scale=True, kernel='matern12', centre_method='density', weights=ard)"));
         let st = spec.to_mboostrs_stages("matern32", true, true, 5, 12);
-        assert!(st.get("main").unwrap().contains("bmono(age, constraint='increasing')"));
+        assert!(
+            st.get("main")
+                .unwrap()
+                .contains("bmono(age, constraint='increasing')")
+        );
         assert!(st.get("pairs").unwrap().contains("bbs(bmi, by=smoker"));
         assert!(st.get("surface").unwrap().starts_with("brad(age, bmi"));
         assert!(st.get("tree").unwrap().starts_with("btree("));

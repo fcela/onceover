@@ -3,6 +3,8 @@
 from onceover_kumo._native import (
     CausalGraph,
     DgpSpec,
+    EpICLFitted,
+    EpICLModel,
     KumoFitted,
     KumoModel,
     KumoReference,
@@ -16,6 +18,8 @@ from onceover_kumo._native import (
 __all__ = [
     "CausalGraph",
     "DgpSpec",
+    "EpICLFitted",
+    "EpICLModel",
     "KumoFitted",
     "KumoModel",
     "KumoReference",

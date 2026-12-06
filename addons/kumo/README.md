@@ -198,6 +198,40 @@ In a single KV-cached pass, `discover_dgp_spec` runs five layers:
 4. Targeted pairwise fANOVA (2nd-order ALE and numeric×categorical varying coefficients) with an upfront glass-box fidelity certificate (`r2_additive`, `r2_ga2m`).
 5. Sparse active-subspace derived indices (`as_z1`, `as_z2`) when `r2_ga2m < 0.96`.
 
+## Epistemic / aleatoric uncertainty and joint laws (`EpICLModel`)
+
+`onceover.EpICLModel` (or `model.epicl(copula=True)` from an existing `KumoModel`)
+runs the pure-Rust **EpICL** 2-layer retrained tail + warped Student-$t$ process head
+([Braun et al., arXiv:2612.04473](https://arxiv.org/abs/2612.04473)) directly on top
+of the frozen NVIDIA Kumo-Tabular Small trunk—with zero PyTorch dependency. On first
+use it downloads only the 19.5 MB pinned `epicl-small` head from `PotoSacho/epicl`
+(reusing the cached Kumo Small checkpoint).
+
+```python
+import onceover
+
+# copula=True (default): shared-trunk KumoEpi (Kumo marginals + EpICL t-copula)
+# copula=False: pure EpICL warped Student-t process
+epicl = onceover.EpICLModel(copula=True)
+with epicl.fit(train, target="y", features=["x1", "x2", "x3"], num_estimators=4) as fitted:
+    pred = fitted.predict(
+        query,
+        quantiles=[0.05, 0.5, 0.95],
+        mean_quantiles=[0.05, 0.95],  # credible interval for E[Y | X] alone
+    )
+    cov_f = fitted.predict_cov(query, noise=False)     # epistemic function covariance
+    paths = fitted.sample_joint(query, n_samples=100, noise=False, seed=0)
+    lp = fitted.logpdf(query_with_y)                   # marginal logpdf & PIT cdf
+    jlp = fitted.joint_logpdf(query_with_y)            # joint log-density across rows
+```
+
+`pred` returns `mean`, `std`, `epistemic`, `aleatoric` (satisfying the exact variance
+identity `std**2 == epistemic**2 + aleatoric**2`), plus requested predictive `q<level>`
+and conditional-mean `mean_q<level>` columns. Pass `rff_dim=1024` to `fit()` for linear-in-$N$
+random Fourier feature conditioning on large contexts, and `latent=True` to load the
+`epicl-lat-small` mixture head. Both the frozen trunk KV caches, the 2-layer tail KV caches,
+and the context GP Cholesky factor are cached once inside `fit()`.
+
 ## What the result measures
 
 The seed determines a uniform sample and split of eligible row positions.

@@ -19,6 +19,9 @@ _WEIGHTS = "small/regressor.pt"
 _SHA256 = "fc672f536501d64356036050ac2acea7e46927f7b9ad38366abe048f88e7d423"
 _CLASSIFIER_WEIGHTS = "small/classifier.pt"
 _CLASSIFIER_SHA256 = "1ff91f484e19021aaf7d9eff6cc07e6d95a60b4aaad473e83e2ab2c3bfd2b617"
+_EPICL_REPO = "PotoSacho/epicl"
+_EPICL_REVISION = "5d862a60c254652df5278ca0a645c8b3a198e72e"
+_EPICL_SMALL_SHA256 = "dc0263fe715e8acf50de54c52764d79afa5713c1637815ca8a5fe66d068ab1b6"
 _FLOAT_STORAGE = object()
 
 
@@ -163,6 +166,50 @@ def _cache_checkpoint(cache, endpoint, weights_name, expected_sha256, task, loca
                 "checkpoint_revision": _REVISION,
                 "checkpoint_sha256": expected_sha256,
             }), encoding="utf-8")
+            os.replace(stage / weights.name, weights)
+            os.replace(stage / config.name, config)
+    return cache
+
+
+def epicl_checkpoint_path(endpoint=None, local_path=None, latent=False):
+    """Prepare the pinned EpICL 2-layer head (safetensors + config.json) from a local directory or Hub."""
+    from filelock import FileLock
+    from huggingface_hub.constants import HF_HOME
+
+    if local_path is not None:
+        p = Path(local_path)
+        if p.is_dir():
+            return p
+        raise ValueError(f"EpICL head_path must be a directory containing config.json and model.safetensors: {p}")
+
+    model_name = "epicl-lat-small" if latent else "epicl-small"
+    cache = Path(HF_HOME) / "onceover-kumo" / f"{_EPICL_REVISION}-{model_name}"
+    weights = cache / "model.safetensors"
+    config = cache / "config.json"
+    if weights.is_file() and config.is_file():
+        return cache
+
+    cache.mkdir(parents=True, exist_ok=True)
+    with FileLock(cache / ".prepare.lock"):
+        if weights.is_file() and config.is_file():
+            return cache
+        from huggingface_hub import hf_hub_download
+
+        with TemporaryDirectory(dir=cache) as directory:
+            stage = Path(directory)
+            hub_kwargs = {
+                "repo_id": _EPICL_REPO,
+                "revision": _EPICL_REVISION,
+                "endpoint": endpoint or os.environ.get("HF_ENDPOINT"),
+                "token": os.environ.get("HF_TOKEN") or False,
+            }
+            dl_cfg = Path(hf_hub_download(filename=f"{model_name}/config.json", **hub_kwargs))
+            dl_wt = Path(hf_hub_download(filename=f"{model_name}/model.safetensors", **hub_kwargs))
+            if not latent:
+                with dl_wt.open("rb") as source:
+                    _verify_checkpoint(source, _EPICL_SMALL_SHA256)
+            shutil.copy2(dl_cfg, stage / config.name)
+            shutil.copy2(dl_wt, stage / weights.name)
             os.replace(stage / weights.name, weights)
             os.replace(stage / config.name, config)
     return cache

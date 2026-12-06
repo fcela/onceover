@@ -39,7 +39,7 @@ from onceover._spec import (  # noqa: F401
     infer_spec,
 )
 
-__version__ = "0.1.12"
+__version__ = "0.1.13"
 __all__ = [
     "profile",
     "ALL_DETECTORS",
@@ -81,16 +81,16 @@ del _registry
 
 
 def __getattr__(name: str):
-    if name == "KumoModel":
+    if name in ("KumoModel", "EpICLModel"):
         try:
-            from onceover_kumo import KumoModel
+            import onceover_kumo
         except ModuleNotFoundError as exc:
             if exc.name != "onceover_kumo":
                 raise
             raise AttributeError(
                 "Install Kumo support with pip install 'onceover[kumo]'"
             ) from exc
-        return KumoModel
+        return getattr(onceover_kumo, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -9,20 +9,20 @@ use rayon::prelude::*;
 
 use super::math::{Matrix, apply_tanh_gate, dot, gelu, inv_rms, multiply, rms_norm, softmax};
 
-pub(super) type Weights = HashMap<String, Vec<f32>>;
+pub(crate) type Weights = HashMap<String, Vec<f32>>;
 
-pub(super) fn take(weights: &mut Weights, name: &str) -> Vec<f32> {
+pub(crate) fn take(weights: &mut Weights, name: &str) -> Vec<f32> {
     weights.remove(name).expect("validated Kumo tensor schema")
 }
 
-pub(super) struct Linear {
+pub(crate) struct Linear {
     weights: Vec<f32>,
     bias: Vec<f32>,
     width: usize,
 }
 
 impl Linear {
-    pub(super) fn load(weights: &mut Weights, name: &str) -> Self {
+    pub(crate) fn load(weights: &mut Weights, name: &str) -> Self {
         let values = take(weights, &format!("{name}.weight"));
         let bias = take(weights, &format!("{name}.bias"));
         let width = values.len() / bias.len();
@@ -33,7 +33,29 @@ impl Linear {
         }
     }
 
-    pub(super) fn apply(&self, input: &[f32]) -> Vec<f32> {
+    pub(crate) fn load_checked(weights: &mut Weights, name: &str) -> Result<Self, String> {
+        let values = weights
+            .remove(&format!("{name}.weight"))
+            .ok_or_else(|| format!("missing tensor {name}.weight"))?;
+        let bias = weights
+            .remove(&format!("{name}.bias"))
+            .ok_or_else(|| format!("missing tensor {name}.bias"))?;
+        if bias.is_empty() || !values.len().is_multiple_of(bias.len()) {
+            return Err(format!("invalid linear layer dimensions for {name}"));
+        }
+        let width = values.len() / bias.len();
+        Ok(Self {
+            weights: values,
+            bias,
+            width,
+        })
+    }
+
+    pub(crate) fn output_dim(&self) -> usize {
+        self.bias.len()
+    }
+
+    pub(crate) fn apply(&self, input: &[f32]) -> Vec<f32> {
         self.project(input, 0..self.bias.len())
     }
 
@@ -55,12 +77,12 @@ impl Linear {
     }
 }
 
-pub(super) struct KeyValues {
+pub(crate) struct KeyValues {
     projected: Vec<f32>,
     length: usize,
 }
 
-pub(super) enum Scaling {
+pub(crate) enum Scaling {
     None,
     Logarithmic,
     Gated,
@@ -73,7 +95,7 @@ struct RotaryGate {
     output: Linear,
 }
 
-pub(super) struct Block {
+pub(crate) struct Block {
     width: usize,
     heads: usize,
     query_norm: Vec<f32>,
@@ -88,7 +110,7 @@ pub(super) struct Block {
 }
 
 impl Block {
-    pub(super) fn load(weights: &mut Weights, name: &str, heads: usize, scaling: Scaling) -> Self {
+    pub(crate) fn load(weights: &mut Weights, name: &str, heads: usize, scaling: Scaling) -> Self {
         let query_norm = take(weights, &format!("{name}.query_norm.weight"));
         let scales = match scaling {
             Scaling::None => None,
@@ -121,7 +143,7 @@ impl Block {
         }
     }
 
-    pub(super) fn key_values(&self, mut input: Vec<f32>, length: usize) -> KeyValues {
+    pub(crate) fn key_values(&self, mut input: Vec<f32>, length: usize) -> KeyValues {
         rms_norm(&mut input, &self.key_value_norm);
         let d = self.width;
         let mut projected = self.qkv.project(&input, d..3 * d);
@@ -134,7 +156,7 @@ impl Block {
         KeyValues { projected, length }
     }
 
-    pub(super) fn apply(&self, mut input: Vec<f32>, length: usize, cache: &KeyValues) -> Vec<f32> {
+    pub(crate) fn apply(&self, mut input: Vec<f32>, length: usize, cache: &KeyValues) -> Vec<f32> {
         #[cfg(not(target_os = "macos"))]
         if super::math::parallel_gemm_enabled() {
             let workers = rayon::current_num_threads();

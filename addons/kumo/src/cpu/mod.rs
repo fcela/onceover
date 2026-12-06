@@ -3,8 +3,8 @@
 //! The forward pass follows the NVIDIA SDM and Paddock implementations.
 //! See `licenses/Kumo-NOTICE.md` for source attribution.
 
-mod layers;
-mod math;
+pub(crate) mod layers;
+pub(crate) mod math;
 pub(crate) mod recipe;
 
 use std::path::Path;
@@ -42,7 +42,161 @@ pub(crate) struct Context {
     layers: Vec<KeyValues>,
 }
 
+pub(crate) struct EpiclTrunkContext {
+    pub(crate) categorical: Vec<bool>,
+    pub(crate) means: Vec<f32>,
+    pub(crate) columns: Vec<KeyValues>,
+    pub(crate) frozen_kv: Vec<KeyValues>,
+    pub(crate) own_kv: Option<Vec<KeyValues>>,
+    pub(crate) g_c: Vec<f32>,
+    pub(crate) g_copies: Vec<f32>,
+}
+
 impl CpuKumo {
+    pub(crate) fn num_heads(&self) -> usize {
+        self.config.heads
+    }
+
+    pub(crate) fn num_layers(&self) -> usize {
+        self.config.layers
+    }
+
+    pub(crate) fn workers(&self) -> &rayon::ThreadPool {
+        &self.workers
+    }
+
+    /// Run the frozen Kumo trunk (row embedding + first `layers - unfreeze` ICL blocks)
+    /// once on standardized context rows `(x_std, y_std)`, caching column/layer KV states
+    /// and computing both `g_c` (labeled context) and `g_copies` (unlabeled copies of context).
+    pub(crate) fn fit_epicl_trunk(
+        &self,
+        x_std: &[f32],
+        y_std: &[f32],
+        categorical: &[bool],
+        unfreeze: usize,
+        keep_kumo_own: bool,
+    ) -> Result<EpiclTrunkContext, String> {
+        let rows = y_std.len();
+        let count = categorical.len();
+        if rows < 2 || count == 0 || x_std.len() != rows * count {
+            return Err("EpICL context shape is invalid".into());
+        }
+        if unfreeze == 0 || unfreeze > self.config.layers {
+            return Err(format!(
+                "EpICL unfreeze={unfreeze} out of range for Kumo layers={}",
+                self.config.layers
+            ));
+        }
+        let n_frozen = self.config.layers - unfreeze;
+        let means: Vec<_> = (0..count)
+            .map(|column| {
+                let (sum, observed) = x_std
+                    .chunks_exact(count)
+                    .map(|row| row[column])
+                    .filter(|value| !value.is_nan())
+                    .fold((0.0f64, 0usize), |(sum, n), value| {
+                        (sum + f64::from(value), n + 1)
+                    });
+                (sum / observed.max(1) as f64) as f32
+            })
+            .collect();
+        let mut columns = Vec::with_capacity(self.config.embedding_layers);
+        let mut features = self.row_embedding.encode(
+            x_std,
+            y_std,
+            categorical,
+            &means,
+            ColumnCache::Fit(&mut columns),
+        );
+        for (row, &label) in features.chunks_exact_mut(self.config.hidden).zip(y_std) {
+            for (value, &weight) in row.iter_mut().zip(&self.target_weight) {
+                *value += label * weight;
+            }
+        }
+        let mut frozen_kv = Vec::with_capacity(n_frozen);
+        for layer in &self.context_layers[..n_frozen] {
+            let cache = layer.key_values(features.clone(), rows);
+            features = layer.apply(features, rows, &cache);
+            frozen_kv.push(cache);
+        }
+        let g_c = features;
+        let own_kv = if keep_kumo_own {
+            let mut h = g_c.clone();
+            let mut kvs = Vec::with_capacity(unfreeze);
+            for (i, layer) in self.context_layers[n_frozen..].iter().enumerate() {
+                let cache = layer.key_values(h.clone(), rows);
+                if i + 1 < unfreeze {
+                    h = layer.apply(h, rows, &cache);
+                }
+                kvs.push(cache);
+            }
+            Some(kvs)
+        } else {
+            None
+        };
+        let mut ctx = EpiclTrunkContext {
+            categorical: categorical.to_vec(),
+            means,
+            columns,
+            frozen_kv,
+            own_kv,
+            g_c,
+            g_copies: Vec::new(),
+        };
+        ctx.g_copies = self.query_epicl_trunk(&ctx, x_std, rows, unfreeze);
+        Ok(ctx)
+    }
+
+    /// Run the frozen Kumo trunk on query rows against a cached `EpiclTrunkContext`.
+    pub(crate) fn query_epicl_trunk(
+        &self,
+        ctx: &EpiclTrunkContext,
+        x_std: &[f32],
+        rows: usize,
+        unfreeze: usize,
+    ) -> Vec<f32> {
+        let n_frozen = self.config.layers - unfreeze;
+        let mut features = self.row_embedding.encode(
+            x_std,
+            &[],
+            &ctx.categorical,
+            &ctx.means,
+            ColumnCache::Query(&ctx.columns),
+        );
+        for (layer, cache) in self.context_layers[..n_frozen].iter().zip(&ctx.frozen_kv) {
+            features = layer.apply(features, rows, cache);
+        }
+        features
+    }
+
+    /// Run Kumo's own last `unfreeze` layers + quantile head on trunk query features `g_q`
+    /// (for shared-trunk KumoEpi marginals without recomputing the frozen trunk).
+    pub(crate) fn query_kumo_own_tail(
+        &self,
+        ctx: &EpiclTrunkContext,
+        g_q: &[f32],
+        rows: usize,
+        unfreeze: usize,
+    ) -> Result<Vec<f32>, String> {
+        let own_kv = ctx
+            .own_kv
+            .as_ref()
+            .ok_or_else(|| "Kumo own KV cache was not recorded for shared trunk".to_string())?;
+        let n_frozen = self.config.layers - unfreeze;
+        let mut h = g_q.to_vec();
+        for (layer, cache) in self.context_layers[n_frozen..].iter().zip(own_kv) {
+            h = layer.apply(h, rows, cache);
+        }
+        rms_norm(&mut h, &self.norm);
+        let mut hidden = self.head_in.apply(&h);
+        gelu(&mut hidden);
+        let result = self.head_out.apply(&hidden);
+        if result.iter().any(|value| !value.is_finite()) {
+            return Err("Kumo shared-trunk quantile head produced nonfinite values".into());
+        }
+        Ok(result)
+    }
+
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         let config = KumoConfig::read(path).map_err(|err| err.to_string())?;
         if config.size != "small" {

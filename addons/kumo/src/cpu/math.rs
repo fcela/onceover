@@ -232,7 +232,7 @@ pub(super) fn fourier(value: f32, frequencies: &[f32], sines: &mut [f32], cosine
     }
 }
 
-pub(super) fn rms_norm(values: &mut [f32], scale: &[f32]) {
+pub(crate) fn rms_norm(values: &mut [f32], scale: &[f32]) {
     for row in values.chunks_exact_mut(scale.len()) {
         let norm = inv_rms(row, f32::EPSILON);
         for (value, &weight) in row.iter_mut().zip(scale) {
@@ -246,7 +246,7 @@ pub(super) fn inv_rms(row: &[f32], epsilon: f32) -> f32 {
     (squared / row.len() as f32 + epsilon).sqrt().recip()
 }
 
-pub(super) fn gelu(values: &mut [f32]) {
+pub(crate) fn gelu(values: &mut [f32]) {
     let (lanes, rest) = values.as_chunks_mut::<8>();
     for lane in lanes {
         let x = f32x8::from(*lane);

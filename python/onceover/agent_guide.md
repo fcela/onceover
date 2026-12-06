@@ -1,6 +1,6 @@
 # Agent guide: profiling a table with onceover
 
-Reviewed for onceover 0.1.12.
+Reviewed for onceover 0.1.13.
 `onceover.capabilities()` lists detector purposes, requirements, and triggers.
 
 ## 1. Hand over what you know before the call
@@ -72,4 +72,4 @@ On-request slices: `partition_scagnostics` (standalone `partition_scagnostics(df
 
 The default set runs 31 of 49 registered detectors; use `detectors=[...]` or `onceover.ALL_DETECTORS`. `entity_fingerprints` compares entity mixes by rows or weights along an axis.
 
-With `onceover[kumo]`, `onceover.KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `fitted.sensitivity`, `fitted.intervene`, `discover_causal_graph`, and `discover_dgp_spec`.
+With `onceover[kumo]`, `KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `sensitivity`, `intervene`, `discover_causal_graph`, `discover_dgp_spec`, and `EpICLModel()` (epistemic/aleatoric split, joint covariance & sampling).
