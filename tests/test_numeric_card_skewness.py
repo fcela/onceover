@@ -2,11 +2,12 @@
 
 import math
 
-import numpy as np
 import polars as pl
 import pytest
 
 import onceover
+
+np = pytest.importorskip("numpy", reason="planted frames need numpy (not a library dependency)")
 
 
 def numpy_skew(values):

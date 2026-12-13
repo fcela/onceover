@@ -4,11 +4,12 @@ The fixtures are self-contained copies of the planted tables in mboostrs'
 coverage script (numpy seed 0) and the clean hinge of the issue (seed 482).
 """
 
-import numpy as np
 import polars as pl
 import pytest
 
 import onceover
+
+np = pytest.importorskip("numpy", reason="planted frames need numpy (not a library dependency)")
 
 
 def planted_tables():
