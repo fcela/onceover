@@ -12,6 +12,7 @@ import math
 import random
 
 import polars as pl
+import pytest
 
 import onceover
 
@@ -242,3 +243,80 @@ def test_diagonal_coefficients_map_to_named_columns_after_sorting():
     above = [v for v, s in zip(y, side) if s]
     below = [v for v, s in zip(y, side) if not s]
     assert abs(sum(above) / len(above) - sum(below) / len(below)) > 1.0
+
+
+def _planted_step(n=600, seed=0):
+    rng = random.Random(seed)
+    s = [rng.random() for _ in range(n)]
+    return pl.DataFrame(
+        {
+            "y": [v + (3.0 if v > 0.5 else 0.0) + 0.3 * rng.gauss(0, 1) for v in s],
+            "x": s,
+            "z": [rng.random() for _ in range(n)],
+        }
+    )
+
+
+def test_designated_target_runs_a_target_only_scan_without_an_axis():
+    report = onceover.profile(_planted_step(), target="y")
+    entry = report.coverage["discontinuities"]
+    assert entry["status"] == "ran_exact"
+    assert entry["detail"].startswith("target-only scan")
+    assert "1 numeric targets screened over 2 axis units and 0 diagonal units" in entry["detail"]
+    hits = report.select(target="y", type="step_discontinuity")
+    assert len(hits) == 1
+    h = hits[0]
+    assert h["subject"]["inputs"] == ["x"]
+    m = h["evidence"][0]["metrics"]
+    assert m["kind"] == "axis" and m["axes"] == ["x"]
+    assert abs(m["threshold"] - 0.5) < 0.03
+    # Over seeds 0-19 the estimate ranges from 2.45 to 3.08; it falls
+    # short when the located cut misses 0.5 by a cell.
+    assert 2.2 < m["jump"] < 3.5
+    # Only the designated target is screened.
+    assert all(f["subject"]["target"] == "y" for f in report.select(type="step_discontinuity"))
+
+
+def test_target_scan_keeps_the_default_gate_without_a_target():
+    entry = onceover.profile(_planted_step()).coverage["discontinuities"]
+    assert entry["status"] == "skipped" and "ordered_axis" in entry["detail"]
+
+
+def test_target_scan_does_not_run_at_the_quick_budget():
+    report = onceover.profile(_planted_step(), target="y", budget="quick")
+    assert report.coverage["discontinuities"]["status"] == "skipped"
+    assert report.select(type="step_discontinuity") == []
+
+
+def test_target_scan_at_deep_scans_axes_only():
+    report = onceover.profile(_planted_step(), target="y", budget="deep")
+    entry = report.coverage["discontinuities"]
+    assert entry["detail"].startswith("target-only scan")
+    assert "0 diagonal units" in entry["detail"]
+
+
+def test_explicit_selection_and_declared_axis_keep_their_scans():
+    df = _planted_step()
+    explicit = onceover.profile(df, target="y", detectors=["discontinuities"])
+    detail = explicit.coverage["discontinuities"]["detail"]
+    assert not detail.startswith("target-only scan")
+    assert "3 numeric targets screened" in detail
+    axis = onceover.profile(df, target="y", hints={"ordered_axis": "x"})
+    detail = axis.coverage["discontinuities"]["detail"]
+    assert not detail.startswith("target-only scan")
+
+
+@pytest.mark.parametrize(
+    "target_values",
+    [
+        lambda n, rng: [2.5] * n,  # constant
+        lambda n, rng: [1 if rng.random() > 0.5 else 0 for _ in range(n)],  # flag
+    ],
+)
+def test_target_scan_skips_targets_that_are_not_varying_measures(target_values):
+    rng = random.Random(4)
+    n = 600
+    x = [rng.random() for _ in range(n)]
+    df = pl.DataFrame({"x": x, "w": [rng.random() for _ in range(n)], "y": target_values(n, rng)})
+    entry = onceover.profile(df, target="y").coverage["discontinuities"]
+    assert entry["status"] == "skipped"
