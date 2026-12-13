@@ -49,8 +49,7 @@ Lazy or file inputs above 200,000 rows are sampled by default.
 `exact=True` and `trajectory_slices` request a full read by default.
 `source` states the basis. Pass an edited spec via `spec=`.
 
-Budgets: `quick` (summaries, integrity checks), `standard`
-(default set, capped), `deep` (wider search).
+Budgets: `quick` (summaries, integrity checks), `standard` (default set, capped), `deep` (wider search).
 `deadline_seconds=` bounds the run.
 
 ## 3. Reading the answer
