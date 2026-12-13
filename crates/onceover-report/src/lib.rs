@@ -85,6 +85,12 @@ pub struct NumericStats {
     pub negatives: usize,
     /// All non-null values are integral (and within exact f64 range).
     pub integral: bool,
+    /// Population moment skewness of the card's finite values,
+    /// `mean(((x - mean(x)) / std_pop(x)) ** 3)`, with no small-sample
+    /// bias correction. Null for fewer than four finite values, for
+    /// zero spread, and when the value is not representable.
+    #[serde(default)]
+    pub skewness: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
