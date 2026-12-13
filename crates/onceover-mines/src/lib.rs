@@ -39,6 +39,7 @@ pub mod regimes;
 pub mod rows;
 mod screen;
 pub mod series;
+pub mod shape_questions;
 pub mod shapes;
 pub mod simpson;
 pub mod slices;
@@ -92,7 +93,9 @@ pub use prism::{prism_rules, PrismConfig};
 pub use regimes::{profile_regimes, RegimesConfig};
 pub use rows::profile_row_consistency;
 pub use series::{profile_series, SeriesInput};
-pub use shapes::{profile_target_shapes, shape_diagnostics, ShapeDiagnostics, ShapesConfig};
+pub use shapes::{
+    profile_target_shapes, shape_diagnostics, ShapeDiagnostics, ShapesConfig, ShapesOutcome,
+};
 pub use slices::{profile_slice_shifts, SliceConfig, SliceOutcome, SliceStatus};
 pub use surprises::{profile_surprises, SurpriseConfig, SurpriseOutcome};
 

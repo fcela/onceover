@@ -223,8 +223,21 @@ and naming `outliers` in `detectors=[...]` states them.
 `breaks`, `ordered_partitions`, and `ordered_axis` ordinarily scan
 the frame's time axis or an axis declared with `ordered_axis`.
 `discontinuities` requires a usable declared numeric axis in a
-recommended run. Naming one of these detectors in `detectors=[...]`
+recommended run, with one exception: when `target=` names a varying
+numeric measure, it screens that target alone along every eligible
+numeric column (axis units only), and the coverage entry says so.
+Naming one of these detectors in `detectors=[...]`
 allows it to scan any axis it supports. Coverage records skips.
+
+With `target=`, `target_shapes` also asks two questions of each numeric
+predictor and validates each on rows its search did not use:
+`hinge_shape` (a continuous bend, with the cut and both slopes) and
+`unordered_levels` (13 to 200 repeated integer values that act as
+category labels). Read them with
+`report.select(target="y", type="predictive")` and the
+`specification.form`; `report.select(target="y",
+type="step_discontinuity")` returns the held-out jumps in `y`.
+Numeric cards carry `numeric_stats.skewness`.
 
 Name `entity_fingerprints` to compare each entity's distribution
 over single dimensions and pairs that add a joint signal. The pass

@@ -1511,7 +1511,16 @@ impl Admission<'_> {
             *count += 1;
             self.rules += 1;
         }
-        if f.is(Category::Dependencies, Some("predictive")) {
+        // The target-shape questions of issue #482 (`hinge_shape`,
+        // `unordered_levels`) answer one question per predictor for a
+        // designated target and are bounded by their pass's own caps;
+        // the per-target cap on predictive statements does not ration
+        // them, so the full report carries every confirmed answer.
+        let shape_question = matches!(
+            f.specification.form.as_deref(),
+            Some("hinge_shape" | "unordered_levels")
+        );
+        if f.is(Category::Dependencies, Some("predictive")) && !shape_question {
             let target = f.subject.target.clone().unwrap_or_default();
             let count = self.targets.entry(target).or_default();
             if *count >= self.policy.predictive_findings_per_target {

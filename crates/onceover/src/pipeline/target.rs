@@ -101,10 +101,19 @@ pub(super) fn run_target_passes(
     if !state.check_deadline("target_shapes") && state.enabled("target_shapes") {
         match state.cfg.target.clone() {
             Some(target) => {
-                let (f, cov) =
-                    profile_target_shapes(table, &target, &state.tier.shapes, model_basis);
-                state.stamp("target_shapes", PassInfo::ran(cov));
-                state.findings.extend(f);
+                let out = profile_target_shapes(table, &target, &state.tier.shapes, model_basis);
+                if out.capped {
+                    state.deadline_hit = true;
+                }
+                state.stamp(
+                    "target_shapes",
+                    if out.capped {
+                        PassInfo::capped(out.coverage)
+                    } else {
+                        PassInfo::ran(out.coverage)
+                    },
+                );
+                state.findings.extend(out.findings);
             }
             None => state.stamp(
                 "target_shapes",
