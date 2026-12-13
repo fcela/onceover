@@ -655,7 +655,7 @@ fn target_scan_config(tier: &onceover_mines::DiscConfig) -> onceover_mines::Disc
     };
     onceover_mines::DiscConfig {
         row_cap: tier.row_cap.min(standard.row_cap),
-        deadline: tier.deadline.clone(),
+        deadline: tier.deadline,
         ..standard
     }
 }
