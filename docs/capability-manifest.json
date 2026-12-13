@@ -1,6 +1,6 @@
 {
  "library": "onceover",
- "version": "0.1.13",
+ "version": "0.1.14",
  "generated_by": "scripts/capability_manifest.py",
  "detectors": [
   {
