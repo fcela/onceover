@@ -1,0 +1,345 @@
+{
+ "versions": {
+  "onceover": "0.1.13",
+  "numpy": "2.5.5",
+  "polars": "2.2.0"
+ },
+ "n_columns": 33,
+ "max_abs_diff": 3.1800340138943284e-11,
+ "max_rel_diff": 1.1731813582004479e-12,
+ "strictly_positive": 26,
+ "include_zero": 7,
+ "skewness_above_2": 33,
+ "rows": [
+  {
+   "table": "fdic_bank_yearend",
+   "column": "ASSET",
+   "numpy": 34.84080370552271,
+   "onceover": 34.84080370552248,
+   "abs_diff": 2.2737367544323206e-13,
+   "min": 200.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "fdic_bank_yearend",
+   "column": "DEPI",
+   "numpy": 32.668043153898985,
+   "onceover": 32.66804315390252,
+   "abs_diff": 3.531397396727698e-12,
+   "min": 0.0,
+   "zeros": 558,
+   "strictly_positive": false
+  },
+  {
+   "table": "fdic_bank_yearend",
+   "column": "DEPNI",
+   "numpy": 38.415754669641075,
+   "onceover": 38.4157546696401,
+   "abs_diff": 9.734435479913373e-13,
+   "min": 0.0,
+   "zeros": 966,
+   "strictly_positive": false
+  },
+  {
+   "table": "fdic_bank_yearend",
+   "column": "LNLSNET",
+   "numpy": 30.753075817412363,
+   "onceover": 30.75307581741253,
+   "abs_diff": 1.6697754290362354e-13,
+   "min": 0.0,
+   "zeros": 804,
+   "strictly_positive": false
+  },
+  {
+   "table": "fdic_bank_yearend",
+   "column": "BRO",
+   "numpy": 27.2921465519127,
+   "onceover": 27.292146551897794,
+   "abs_diff": 1.4907186596246902e-11,
+   "min": 0.0,
+   "zeros": 26351,
+   "strictly_positive": false
+  },
+  {
+   "table": "fdic_bank_yearend",
+   "column": "OFFDOM",
+   "numpy": 27.10607351255741,
+   "onceover": 27.106073512525608,
+   "abs_diff": 3.1800340138943284e-11,
+   "min": 0.0,
+   "zeros": 54,
+   "strictly_positive": false
+  },
+  {
+   "table": "hip_county",
+   "column": "cty_pop2000",
+   "numpy": 9.439994627680917,
+   "onceover": 9.439994627680933,
+   "abs_diff": 1.5987211554602254e-14,
+   "min": 25016.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "sd_le_raceadj_q4_M",
+   "numpy": 3.9007207280657474,
+   "onceover": 3.9007207280657448,
+   "abs_diff": 2.6645352591003757e-15,
+   "min": 0.1286597,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "count_q1_M",
+   "numpy": 9.454184750474734,
+   "onceover": 9.454184750474745,
+   "abs_diff": 1.0658141036401503e-14,
+   "min": 7114.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "count_q1_F",
+   "numpy": 9.463509842810554,
+   "onceover": 9.463509842810558,
+   "abs_diff": 3.552713678800501e-15,
+   "min": 7786.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "count_q4_M",
+   "numpy": 6.6036723441950285,
+   "onceover": 6.6036723441950445,
+   "abs_diff": 1.5987211554602254e-14,
+   "min": 495.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "count_q4_F",
+   "numpy": 6.594475564751526,
+   "onceover": 6.594475564751537,
+   "abs_diff": 1.1546319456101628e-14,
+   "min": 562.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "cs_frac_hisp",
+   "numpy": 4.247493053167978,
+   "onceover": 4.247493053167979,
+   "abs_diff": 8.881784197001252e-16,
+   "min": 0.28928572,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "cs_born_foreign",
+   "numpy": 3.725122829020993,
+   "onceover": 3.7251228290209917,
+   "abs_diff": 1.3322676295501878e-15,
+   "min": 0.16337328,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "pop_density",
+   "numpy": 21.102139253823157,
+   "onceover": 21.102139253823136,
+   "abs_diff": 2.1316282072803006e-14,
+   "min": 1.7901363,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_county",
+   "column": "tax_st_diff_top20",
+   "numpy": 2.102759596676474,
+   "onceover": 2.102759596676462,
+   "abs_diff": 1.199040866595169e-14,
+   "min": 0.0,
+   "zeros": 551,
+   "strictly_positive": false
+  },
+  {
+   "table": "hip_cz",
+   "column": "pop2000",
+   "numpy": 7.679326935738513,
+   "onceover": 7.679326935738519,
+   "abs_diff": 6.217248937900877e-15,
+   "min": 25012.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "count_q1_M",
+   "numpy": 9.135654366887731,
+   "onceover": 9.135654366887733,
+   "abs_diff": 1.7763568394002505e-15,
+   "min": 13022.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "count_q1_F",
+   "numpy": 8.709830873700756,
+   "onceover": 8.709830873700758,
+   "abs_diff": 1.7763568394002505e-15,
+   "min": 12915.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "count_q4_M",
+   "numpy": 6.1476975820925235,
+   "onceover": 6.147697582092529,
+   "abs_diff": 5.329070518200751e-15,
+   "min": 4223.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "count_q4_F",
+   "numpy": 6.136753986209317,
+   "onceover": 6.13675398620931,
+   "abs_diff": 6.217248937900877e-15,
+   "min": 4607.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "inc_share_1perc",
+   "numpy": 3.269930390297509,
+   "onceover": 3.2699303902975125,
+   "abs_diff": 3.552713678800501e-15,
+   "min": 0.053970002,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "unemp_rate",
+   "numpy": 2.1348039365546985,
+   "onceover": 2.1348039365546994,
+   "abs_diff": 8.881784197001252e-16,
+   "min": 0.023571456,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "cs_frac_hisp",
+   "numpy": 3.5179871486656116,
+   "onceover": 3.5179871486656142,
+   "abs_diff": 2.6645352591003757e-15,
+   "min": 0.42836979,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "cs_born_foreign",
+   "numpy": 3.092948919116659,
+   "onceover": 3.092948919116661,
+   "abs_diff": 1.7763568394002505e-15,
+   "min": 0.33801106,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "pop_density",
+   "numpy": 11.264672393662241,
+   "onceover": 11.264672393662266,
+   "abs_diff": 2.4868995751603507e-14,
+   "min": 0.5107047,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "subcty_exp_pc",
+   "numpy": 3.8306920587464064,
+   "onceover": 3.8306920587464046,
+   "abs_diff": 1.7763568394002505e-15,
+   "min": 952.16931,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "hip_cz",
+   "column": "tax_st_diff_top20",
+   "numpy": 2.2358152932654316,
+   "onceover": 2.2358152932654374,
+   "abs_diff": 5.773159728050814e-15,
+   "min": 0.0,
+   "zeros": 365,
+   "strictly_positive": false
+  },
+  {
+   "table": "resp_inf",
+   "column": "child",
+   "numpy": 14.305274773168733,
+   "onceover": 14.305274773168724,
+   "abs_diff": 8.881784197001252e-15,
+   "min": 121013.0,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "wpbc",
+   "column": "SE_smoothness",
+   "numpy": 3.875703523856172,
+   "onceover": 3.875703523856172,
+   "abs_diff": 0.0,
+   "min": 0.002667,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "wpbc",
+   "column": "SE_compactness",
+   "numpy": 2.0713525813672375,
+   "onceover": 2.0713525813672407,
+   "abs_diff": 3.1086244689504383e-15,
+   "min": 0.007347,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "wpbc",
+   "column": "SE_symmetry",
+   "numpy": 2.114018343103688,
+   "onceover": 2.1140183431036825,
+   "abs_diff": 5.329070518200751e-15,
+   "min": 0.007882,
+   "zeros": 0,
+   "strictly_positive": true
+  },
+  {
+   "table": "planted_hygiene",
+   "column": "skewed",
+   "numpy": 4.251840153440315,
+   "onceover": 4.251840153440318,
+   "abs_diff": 2.6645352591003757e-15,
+   "min": 0.018640411919041096,
+   "zeros": 0,
+   "strictly_positive": true
+  }
+ ]
+}

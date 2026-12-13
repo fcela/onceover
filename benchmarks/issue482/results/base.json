@@ -1,0 +1,187 @@
+{
+ "versions": {
+  "onceover": "0.1.13",
+  "numpy": "2.5.5",
+  "polars": "2.2.0"
+ },
+ "fixtures": {
+  "planted_step": {
+   "statements": [
+    {
+     "kind": "step_shape",
+     "inputs": [
+      "x"
+     ],
+     "in_4k_digest": false,
+     "step_at": 0.4996570708634095
+    }
+   ],
+   "target_shapes_coverage": "target 'y' designated; 2 numeric predictors, 2 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive shapes reported",
+   "discontinuities_coverage": "discontinuity screen not run: a default run scans along a usable numeric axis declared with the ordered_axis hint (date/datetime time axes are not numeric), and this frame has none; name the detector explicitly or declare a numeric ordered_axis to run it",
+   "elapsed_ms": {
+    "target_shapes": 0.242917,
+    "discontinuities": 0.0012920000000000002
+   }
+  },
+  "planted_labels": {
+   "statements": [],
+   "target_shapes_coverage": "target 'y' designated; 2 numeric predictors, 2 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive shapes reported",
+   "discontinuities_coverage": "discontinuity screen not run: a default run scans along a usable numeric axis declared with the ordered_axis hint (date/datetime time axes are not numeric), and this frame has none; name the detector explicitly or declare a numeric ordered_axis to run it",
+   "elapsed_ms": {
+    "target_shapes": 0.119083,
+    "discontinuities": 0.001167
+   }
+  },
+  "clean_hinge": {
+   "statements": [],
+   "target_shapes_coverage": "target 'y' designated; 1 numeric predictors, 1 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive shapes reported",
+   "discontinuities_coverage": "discontinuity screen not run: a default run scans along a usable numeric axis declared with the ordered_axis hint (date/datetime time axes are not numeric), and this frame has none; name the detector explicitly or declare a numeric ordered_axis to run it",
+   "elapsed_ms": {
+    "target_shapes": 0.134917,
+    "discontinuities": 0.0012920000000000002
+   }
+  }
+ },
+ "kinked_threshold": {
+  "seeds": 20,
+  "hinge_reported": {
+   "x0": 0,
+   "x1": 0,
+   "x2": 0,
+   "x3": 0,
+   "x4": 0,
+   "x5": 0,
+   "x6": 0
+  },
+  "hinge_ambiguous": {
+   "x0": 0,
+   "x1": 0,
+   "x2": 0,
+   "x3": 0,
+   "x4": 0,
+   "x5": 0,
+   "x6": 0
+  },
+  "x0_x1_cut_slopes": {
+   "x0": [],
+   "x1": []
+  },
+  "hinge_reported_by_n": {
+   "600": {
+    "x0": 0,
+    "x1": 0,
+    "other": 0
+   },
+   "2400": {
+    "x0": 0,
+    "x1": 0,
+    "other": 0
+   },
+   "6000": {
+    "x0": 0,
+    "x1": 0,
+    "other": 0
+   }
+  }
+ },
+ "negative_controls": {
+  "line": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "square": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "sine": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "steep_logistic": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 20
+  },
+  "shuffled_hinge": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "ordered_counts": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "sparse_ids": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "constant_response": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  }
+ },
+ "wide_noise": {
+  "frames": 10,
+  "predictors_per_frame": 50,
+  "hinge_shape": 0,
+  "unordered_levels": 0,
+  "jump": 0,
+  "elapsed_ms": [
+   {
+    "target_shapes": 10.517333,
+    "discontinuities": 0.002541
+   },
+   {
+    "target_shapes": 10.500666,
+    "discontinuities": 0.003792
+   },
+   {
+    "target_shapes": 10.732291,
+    "discontinuities": 0.003042
+   },
+   {
+    "target_shapes": 10.658958,
+    "discontinuities": 0.0025840000000000004
+   },
+   {
+    "target_shapes": 10.94425,
+    "discontinuities": 0.005582999999999999
+   },
+   {
+    "target_shapes": 10.528083,
+    "discontinuities": 0.003
+   },
+   {
+    "target_shapes": 10.897208000000001,
+    "discontinuities": 0.005582999999999999
+   },
+   {
+    "target_shapes": 10.542417,
+    "discontinuities": 0.0026249999999999997
+   },
+   {
+    "target_shapes": 10.942459,
+    "discontinuities": 0.002875
+   },
+   {
+    "target_shapes": 10.751042,
+    "discontinuities": 0.005584
+   }
+  ]
+ },
+ "seconds": 12.131017624982633
+}

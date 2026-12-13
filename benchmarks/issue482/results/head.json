@@ -29,8 +29,8 @@
    "target_shapes_coverage": "target 'y' designated; 2 numeric predictors, 2 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive step or curve shapes reported; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): 2 predictors evaluated, bar z >= 2.58 (alpha 0.01 over 2), 0 confirmed, 1 ambiguous and not reported (a jump or a smooth curve fits as well): x; level-order question (13-200 repeated integer values, at least 80% of rows in repeated values): 0 eligible, bar z >= 2.33, 0 read as unordered labels",
    "discontinuities_coverage": "target-only scan: no numeric axis is declared, so only the designated target 'y' was screened, along its 2 eligible numeric columns, axis units only (no diagonal pairs), on at most 20000 rows; other numeric columns were not screened as targets (declare an ordered_axis or name the detector to screen them); 1 numeric targets screened over 2 axis units and 0 diagonal units (16 directions x pairs); 1 candidates flagged on the evaluation half (|z| >= 2, held-out gain > 0), 0 of the typed leaders rejected as steep smooth transitions; 1 jumps reported",
    "elapsed_ms": {
-    "target_shapes": 0.5332089999999999,
-    "discontinuities": 0.282667
+    "target_shapes": 0.529959,
+    "discontinuities": 0.265333
    }
   },
   "planted_labels": {
@@ -52,8 +52,8 @@
    "target_shapes_coverage": "target 'y' designated; 2 numeric predictors, 2 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive step or curve shapes reported; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): 2 predictors evaluated, bar z >= 2.58 (alpha 0.01 over 2), 0 confirmed, 1 ambiguous and not reported (a jump or a smooth curve fits as well): labels; level-order question (13-200 repeated integer values, at least 80% of rows in repeated values): 1 eligible, bar z >= 2.33, 1 read as unordered labels",
    "discontinuities_coverage": "target-only scan: no numeric axis is declared, so only the designated target 'y' was screened, along its 2 eligible numeric columns, axis units only (no diagonal pairs), on at most 20000 rows; other numeric columns were not screened as targets (declare an ordered_axis or name the detector to screen them); 1 numeric targets screened over 2 axis units and 0 diagonal units (16 directions x pairs); 1 candidates flagged on the evaluation half (|z| >= 2, held-out gain > 0), 0 of the typed leaders rejected as steep smooth transitions; 1 jumps reported; 1 jumps withheld after the target-shapes pass found the axis values act as unordered labels for the target (along labels)",
    "elapsed_ms": {
-    "target_shapes": 0.399833,
-    "discontinuities": 0.24058400000000002
+    "target_shapes": 0.41362499999999996,
+    "discontinuities": 0.230209
    }
   },
   "clean_hinge": {
@@ -67,7 +67,7 @@
      "cut": 0.4036523275802751,
      "slope_left": 1.058591659424455,
      "slope_right": 6.009114842187912,
-     "validation_gain_over_line": 0.06811210072950614,
+     "validation_gain_over_line": 0.8322502503273079,
      "z_over_line": 17.5918147600905,
      "z_over_step": 11.660900620975974,
      "z_over_smooth": 6.0529077724138665,
@@ -77,8 +77,8 @@
    "target_shapes_coverage": "target 'y' designated; 1 numeric predictors, 1 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive step or curve shapes reported; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): 1 predictors evaluated, bar z >= 2.33 (alpha 0.01 over 1), 1 confirmed, 0 ambiguous and not reported (a jump or a smooth curve fits as well); level-order question (13-200 repeated integer values, at least 80% of rows in repeated values): 0 eligible, bar z >= 2.33, 0 read as unordered labels",
    "discontinuities_coverage": "target-only scan: no numeric axis is declared, so only the designated target 'y' was screened, along its 1 eligible numeric columns, axis units only (no diagonal pairs), on at most 20000 rows; other numeric columns were not screened as targets (declare an ordered_axis or name the detector to screen them); 1 numeric targets screened over 1 axis units and 0 diagonal units (16 directions x pairs); 1 candidates flagged on the evaluation half (|z| >= 2, held-out gain > 0), 1 of the typed leaders rejected as steep smooth transitions; 0 jumps reported",
    "elapsed_ms": {
-    "target_shapes": 0.524583,
-    "discontinuities": 0.28600000000000003
+    "target_shapes": 0.49299999999999994,
+    "discontinuities": 0.272833
    }
   }
  },
@@ -94,7 +94,7 @@
    "x6": 0
   },
   "hinge_ambiguous": {
-   "x0": 1,
+   "x0": 2,
    "x1": 0,
    "x2": 20,
    "x3": 0,
@@ -188,46 +188,46 @@
   "jump": 0,
   "elapsed_ms": [
    {
-    "target_shapes": 33.373666,
-    "discontinuities": 9.998083
+    "target_shapes": 28.647041,
+    "discontinuities": 7.713541
    },
    {
-    "target_shapes": 33.072333,
-    "discontinuities": 10.318624999999999
+    "target_shapes": 24.703540999999998,
+    "discontinuities": 7.2067499999999995
    },
    {
-    "target_shapes": 30.260792000000002,
-    "discontinuities": 10.413874999999999
+    "target_shapes": 42.549459,
+    "discontinuities": 12.357417
    },
    {
-    "target_shapes": 31.346667,
-    "discontinuities": 9.476541999999998
+    "target_shapes": 32.235042,
+    "discontinuities": 9.817
    },
    {
-    "target_shapes": 34.606125,
-    "discontinuities": 10.186875
+    "target_shapes": 31.825166000000003,
+    "discontinuities": 10.840208
    },
    {
-    "target_shapes": 29.806625,
-    "discontinuities": 9.662666999999999
+    "target_shapes": 32.234041999999995,
+    "discontinuities": 9.874708
    },
    {
-    "target_shapes": 32.055583,
-    "discontinuities": 10.301084
+    "target_shapes": 30.780334,
+    "discontinuities": 10.143457999999999
    },
    {
-    "target_shapes": 31.186291,
-    "discontinuities": 9.922749999999999
+    "target_shapes": 33.385292,
+    "discontinuities": 10.007
    },
    {
-    "target_shapes": 32.360292,
-    "discontinuities": 8.949959
+    "target_shapes": 33.270083,
+    "discontinuities": 9.975333
    },
    {
-    "target_shapes": 32.719832999999994,
-    "discontinuities": 9.691541999999998
+    "target_shapes": 33.531083,
+    "discontinuities": 10.026541
    }
   ]
  },
- "seconds": 11.424919916957151
+ "seconds": 11.24834283295786
 }
