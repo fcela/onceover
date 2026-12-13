@@ -1,13 +1,15 @@
 # Agent guide: profiling a table with onceover
 
-Reviewed for onceover 0.1.13.
+Reviewed for onceover 0.1.14.
 `onceover.capabilities()` lists detector purposes, requirements, and triggers.
 
 ## 1. Hand over what you know before the call
 
 `target="<column>"` names the response and engages five passes:
 `outcome_account`, `outcome_contrasts`, `target_shapes`, `leakage`,
-`model_failures`. `event` names the positive target level.
+`model_failures`. `target_shapes` forms: step, curve, hinge, unordered
+labels. Without an axis hint, jumps are screened in the target only.
+`event` names the positive target level.
 `entity` names the unit that can repeat across rows.
 
 **Meaning.** `gloss` maps columns or levels to their meanings.
@@ -47,10 +49,8 @@ Lazy or file inputs above 200,000 rows are sampled by default.
 `exact=True` and `trajectory_slices` request a full read by default.
 `source` states the basis. Pass an edited spec via `spec=`.
 
-Budgets: `quick`, `standard`, `deep`.
-
-`quick`: summaries and integrity checks. `standard` (default):
-the default set, capped. `deep`: wider search.
+Budgets: `quick` (summaries, integrity checks), `standard`
+(default set, capped), `deep` (wider search).
 `deadline_seconds=` bounds the run.
 
 ## 3. Reading the answer
