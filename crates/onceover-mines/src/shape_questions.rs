@@ -168,7 +168,7 @@ pub struct HingeSettings {
     /// Minimum validation-half rows on each side of the frozen cut.
     pub min_val_side: usize,
     /// Minimum validation improvement over the line, as a share of the
-    /// validation half's total sum of squares.
+    /// line's validation sum of squared errors.
     pub gain_min: f64,
     /// Minimum paired statistic of the hinge over the step and over
     /// the cubic; below it on either the pass abstains.
@@ -208,7 +208,8 @@ pub struct HingeFit {
     pub sse_step: f64,
     pub sse_smooth: f64,
     pub sst: f64,
-    /// Validation improvement over the line, share of `sst`.
+    /// Validation improvement over the line, as a share of the line's
+    /// validation sum of squared errors (what the line leaves).
     pub gain_over_line: f64,
     pub t_line: f64,
     pub t_step: f64,
@@ -369,7 +370,11 @@ pub fn hinge_fit(h: &Halves, all_x: &[f64], all_y: &[f64], s: &HingeSettings) ->
         sse_step,
         sse_smooth,
         sst: sst_v,
-        gain_over_line: (sse_line - sse_hinge) / sst_v,
+        gain_over_line: if sse_line > 0.0 {
+            (sse_line - sse_hinge) / sse_line
+        } else {
+            0.0
+        },
         t_line: paired_t(&e_line, &e_hinge),
         t_step: paired_t(&e_step, &e_hinge),
         t_smooth: paired_t(&e_smooth, &e_hinge),

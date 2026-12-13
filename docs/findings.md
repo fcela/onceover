@@ -274,8 +274,8 @@ a jump at the best fit-half split, and with a cubic polynomial (a smooth
 alternative with the same number of parameters). The comparisons use the
 paired statistic of per-row squared errors (`z_over_line`,
 `z_over_step`, `z_over_smooth`). The hinge is reported when it removes
-at least 2% of the validation variance a line leaves
-(`validation_gain_over_line`), `z_over_line` reaches the calibrated
+at least 2% of the validation squared error a line leaves
+(`validation_gain_over_line`, a share of `validation_sse_line`), `z_over_line` reaches the calibrated
 `z_bar`, both alternatives are beaten with `z` ≥ 2, and the validation
 half has at least 10 rows on each side of the cut. When the hinge beats
 the line but not the jump or the cubic, the pass abstains and counts the

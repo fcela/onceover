@@ -524,7 +524,7 @@ fn make_hinge_finding(
     m.insert("predictors_searched".into(), json!(searched));
     m.insert("step_cut".into(), json!(h.step_cut));
     let claim = format!(
-        "{target_name} follows {pname} along two joined lines that bend at {pname} = {}: slope {} below the bend and {} above it; on rows not used to locate the bend the hinge removes {:.1}% of {target_name}'s variance that a straight line leaves, and it also beats a line with a jump and a cubic curve",
+        "{target_name} follows {pname} along two joined lines that bend at {pname} = {}: slope {} below the bend and {} above it; on rows not used to locate the bend the hinge removes {:.1}% of the squared error a straight line leaves in {target_name}, and it also beats a line with a jump and a cubic curve",
         crate::fmt_float(h.cut),
         crate::fmt_float(h.slope_left),
         crate::fmt_float(h.slope_right),

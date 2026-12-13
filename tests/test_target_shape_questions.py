@@ -91,8 +91,11 @@ def test_planted_labels_are_read_as_unordered_only_on_the_label_column():
     plain = onceover.profile(labels)
     assert report.columns["labels"]["card_role"] == plain.columns["labels"]["card_role"]
     assert report.columns["labels"].get("semantic_role") == plain.columns["labels"].get("semantic_role")
-    # No threshold advice on the labels.
+    # No threshold advice on the labels: no step shape, no hinge, and the
+    # target-only scan's jump along the label order is withheld and counted.
     assert not [f for f in forms(report, "step_shape") if f["subject"]["inputs"] == ["labels"]]
+    assert report.select(target="y", type="step_discontinuity") == []
+    assert "jumps withheld" in report.coverage["discontinuities"]["detail"]
     assert forms(report, "hinge_shape") == []
     # Not on the step fixture.
     assert forms(onceover.profile(step, target="y"), "unordered_levels") == []

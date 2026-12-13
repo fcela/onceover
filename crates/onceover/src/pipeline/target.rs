@@ -113,6 +113,7 @@ pub(super) fn run_target_passes(
                         PassInfo::ran(out.coverage)
                     },
                 );
+                withhold_jumps_along_labels(state, &out.findings);
                 state.findings.extend(out.findings);
             }
             None => state.stamp(
@@ -194,5 +195,43 @@ pub(super) fn run_target_passes(
                 PassInfo::skipped("no target designated".to_string()),
             ),
         }
+    }
+}
+
+/// A jump located along a column whose values act as unordered labels
+/// for the same target (`unordered_levels`) is threshold advice in an
+/// order that carries no information. The discontinuity screen runs
+/// before the target passes, so its statements on those pairs are
+/// withheld here and counted in its coverage entry.
+fn withhold_jumps_along_labels(state: &mut RunState<'_>, shapes: &[onceover_report::Finding]) {
+    let labels: Vec<(String, String)> = shapes
+        .iter()
+        .filter(|f| f.specification.form.as_deref() == Some("unordered_levels"))
+        .filter_map(|f| Some((f.subject.inputs.first()?.clone(), f.subject.target.clone()?)))
+        .collect();
+    if labels.is_empty() {
+        return;
+    }
+    let mut withheld: Vec<String> = Vec::new();
+    state.findings.retain(|f| {
+        let drop = f.finding_type.as_deref() == Some("step_discontinuity")
+            && labels.iter().any(|(input, target)| {
+                f.subject.target.as_deref() == Some(target.as_str())
+                    && f.subject.inputs.contains(input)
+            });
+        if drop {
+            withheld.push(f.subject.inputs.join(" & "));
+        }
+        !drop
+    });
+    if withheld.is_empty() {
+        return;
+    }
+    if let Some(entry) = state.coverage.get_mut("discontinuities") {
+        entry.detail.push_str(&format!(
+            "; {} jumps withheld after the target-shapes pass found the axis values act as unordered labels for the target (along {})",
+            withheld.len(),
+            withheld.join(", ")
+        ));
     }
 }
