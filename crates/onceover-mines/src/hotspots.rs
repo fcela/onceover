@@ -1183,7 +1183,7 @@ fn render_weighted(
 
 /// Inverse standard normal CDF (Acklam's rational
 /// approximation, |error| < 1.15e-9 in the central range).
-fn inv_normal_cdf(p: f64) -> f64 {
+pub(crate) fn inv_normal_cdf(p: f64) -> f64 {
     const A: [f64; 6] = [
         -3.969683028665376e+01,
         2.209460984245205e+02,

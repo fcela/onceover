@@ -1,0 +1,233 @@
+{
+ "versions": {
+  "onceover": "0.1.13",
+  "numpy": "2.5.5",
+  "polars": "2.2.0"
+ },
+ "fixtures": {
+  "planted_step": {
+   "statements": [
+    {
+     "kind": "step_shape",
+     "inputs": [
+      "x"
+     ],
+     "in_4k_digest": false,
+     "step_at": 0.4996570708634095
+    },
+    {
+     "kind": "jump",
+     "inputs": [
+      "x"
+     ],
+     "in_4k_digest": true,
+     "threshold": 0.49974947335291303,
+     "jump": 3.035474930425229,
+     "z": 41.322554289038635
+    }
+   ],
+   "target_shapes_coverage": "target 'y' designated; 2 numeric predictors, 2 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive step or curve shapes reported; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): 2 predictors evaluated, bar z >= 2.58 (alpha 0.01 over 2), 0 confirmed, 1 ambiguous and not reported (a jump or a smooth curve fits as well): x; level-order question (13-200 repeated integer values, at least 80% of rows in repeated values): 0 eligible, bar z >= 2.33, 0 read as unordered labels",
+   "discontinuities_coverage": "target-only scan: no numeric axis is declared, so only the designated target 'y' was screened, along its 2 eligible numeric columns, axis units only (no diagonal pairs), on at most 20000 rows; other numeric columns were not screened as targets (declare an ordered_axis or name the detector to screen them); 1 numeric targets screened over 2 axis units and 0 diagonal units (16 directions x pairs); 1 candidates flagged on the evaluation half (|z| >= 2, held-out gain > 0), 0 of the typed leaders rejected as steep smooth transitions; 1 jumps reported",
+   "elapsed_ms": {
+    "target_shapes": 0.529959,
+    "discontinuities": 0.265333
+   }
+  },
+  "planted_labels": {
+   "statements": [
+    {
+     "kind": "unordered_levels",
+     "inputs": [
+      "labels"
+     ],
+     "in_4k_digest": false,
+     "n_levels": 20,
+     "adjacency_ratio": 1.0289576305652834,
+     "validation_gain_over_mean": 0.9209292835077497,
+     "z_signal": 16.03962197393051,
+     "z_over_ordered": 14.277948394593189,
+     "z_bar": 2.326347874388028
+    }
+   ],
+   "target_shapes_coverage": "target 'y' designated; 2 numeric predictors, 2 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive step or curve shapes reported; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): 2 predictors evaluated, bar z >= 2.58 (alpha 0.01 over 2), 0 confirmed, 1 ambiguous and not reported (a jump or a smooth curve fits as well): labels; level-order question (13-200 repeated integer values, at least 80% of rows in repeated values): 1 eligible, bar z >= 2.33, 1 read as unordered labels",
+   "discontinuities_coverage": "target-only scan: no numeric axis is declared, so only the designated target 'y' was screened, along its 2 eligible numeric columns, axis units only (no diagonal pairs), on at most 20000 rows; other numeric columns were not screened as targets (declare an ordered_axis or name the detector to screen them); 1 numeric targets screened over 2 axis units and 0 diagonal units (16 directions x pairs); 1 candidates flagged on the evaluation half (|z| >= 2, held-out gain > 0), 0 of the typed leaders rejected as steep smooth transitions; 1 jumps reported; 1 jumps withheld after the target-shapes pass found the axis values act as unordered labels for the target (along labels)",
+   "elapsed_ms": {
+    "target_shapes": 0.41362499999999996,
+    "discontinuities": 0.230209
+   }
+  },
+  "clean_hinge": {
+   "statements": [
+    {
+     "kind": "hinge_shape",
+     "inputs": [
+      "x"
+     ],
+     "in_4k_digest": false,
+     "cut": 0.4036523275802751,
+     "slope_left": 1.058591659424455,
+     "slope_right": 6.009114842187912,
+     "validation_gain_over_line": 0.8322502503273079,
+     "z_over_line": 17.5918147600905,
+     "z_over_step": 11.660900620975974,
+     "z_over_smooth": 6.0529077724138665,
+     "z_bar": 2.326347874388028
+    }
+   ],
+   "target_shapes_coverage": "target 'y' designated; 1 numeric predictors, 1 evaluated on complete cases (rows missing the predictor or the target excluded); 1 decisive step or curve shapes reported; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): 1 predictors evaluated, bar z >= 2.33 (alpha 0.01 over 1), 1 confirmed, 0 ambiguous and not reported (a jump or a smooth curve fits as well); level-order question (13-200 repeated integer values, at least 80% of rows in repeated values): 0 eligible, bar z >= 2.33, 0 read as unordered labels",
+   "discontinuities_coverage": "target-only scan: no numeric axis is declared, so only the designated target 'y' was screened, along its 1 eligible numeric columns, axis units only (no diagonal pairs), on at most 20000 rows; other numeric columns were not screened as targets (declare an ordered_axis or name the detector to screen them); 1 numeric targets screened over 1 axis units and 0 diagonal units (16 directions x pairs); 1 candidates flagged on the evaluation half (|z| >= 2, held-out gain > 0), 1 of the typed leaders rejected as steep smooth transitions; 0 jumps reported",
+   "elapsed_ms": {
+    "target_shapes": 0.49299999999999994,
+    "discontinuities": 0.272833
+   }
+  }
+ },
+ "kinked_threshold": {
+  "seeds": 20,
+  "hinge_reported": {
+   "x0": 0,
+   "x1": 1,
+   "x2": 0,
+   "x3": 0,
+   "x4": 0,
+   "x5": 0,
+   "x6": 0
+  },
+  "hinge_ambiguous": {
+   "x0": 2,
+   "x1": 0,
+   "x2": 20,
+   "x3": 0,
+   "x4": 0,
+   "x5": 0,
+   "x6": 0
+  },
+  "x0_x1_cut_slopes": {
+   "x0": [],
+   "x1": [
+    [
+     0.5938406210206642,
+     2.6533476294509435,
+     0.3241147588639448
+    ]
+   ]
+  },
+  "hinge_reported_by_n": {
+   "600": {
+    "x0": 0,
+    "x1": 1,
+    "other": 0
+   },
+   "2400": {
+    "x0": 0,
+    "x1": 0,
+    "other": 0
+   },
+   "6000": {
+    "x0": 2,
+    "x1": 0,
+    "other": 0
+   }
+  }
+ },
+ "negative_controls": {
+  "line": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "square": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "sine": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "steep_logistic": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 20
+  },
+  "shuffled_hinge": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "ordered_counts": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 3,
+   "step_shape": 0
+  },
+  "sparse_ids": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  },
+  "constant_response": {
+   "hinge_shape": 0,
+   "unordered_levels": 0,
+   "jump": 0,
+   "step_shape": 0
+  }
+ },
+ "wide_noise": {
+  "frames": 10,
+  "predictors_per_frame": 50,
+  "hinge_shape": 0,
+  "unordered_levels": 0,
+  "jump": 0,
+  "elapsed_ms": [
+   {
+    "target_shapes": 28.647041,
+    "discontinuities": 7.713541
+   },
+   {
+    "target_shapes": 24.703540999999998,
+    "discontinuities": 7.2067499999999995
+   },
+   {
+    "target_shapes": 42.549459,
+    "discontinuities": 12.357417
+   },
+   {
+    "target_shapes": 32.235042,
+    "discontinuities": 9.817
+   },
+   {
+    "target_shapes": 31.825166000000003,
+    "discontinuities": 10.840208
+   },
+   {
+    "target_shapes": 32.234041999999995,
+    "discontinuities": 9.874708
+   },
+   {
+    "target_shapes": 30.780334,
+    "discontinuities": 10.143457999999999
+   },
+   {
+    "target_shapes": 33.385292,
+    "discontinuities": 10.007
+   },
+   {
+    "target_shapes": 33.270083,
+    "discontinuities": 9.975333
+   },
+   {
+    "target_shapes": 33.531083,
+    "discontinuities": 10.026541
+   }
+  ]
+ },
+ "seconds": 11.24834283295786
+}

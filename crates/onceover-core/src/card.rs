@@ -153,6 +153,7 @@ fn numeric_stats_f64(mut vals: Vec<f64>, integral_forced: bool) -> NumericStats 
             zeros: 0,
             negatives: 0,
             integral: true,
+            skewness: None,
         };
     }
 
@@ -198,6 +199,7 @@ fn numeric_stats_f64(mut vals: Vec<f64>, integral_forced: bool) -> NumericStats 
         var_sum = t;
     }
     let std = (var_sum / n as f64).max(0.0).sqrt();
+    let skewness = moment_skewness(&vals);
     let (q25, q50, q75) = quartiles_unsorted(&mut vals);
 
     NumericStats {
@@ -211,7 +213,60 @@ fn numeric_stats_f64(mut vals: Vec<f64>, integral_forced: bool) -> NumericStats 
         zeros,
         negatives,
         integral,
+        skewness,
     }
+}
+
+/// Population moment skewness of the finite values in `vals`:
+/// `mean(z ** 3)` with `z = (x - mean) / std_pop`, no bias correction.
+///
+/// Skewness does not change when a constant is added to every value or
+/// when every value is multiplied by the same positive constant. The
+/// computation uses both facts. It first subtracts one of the values
+/// (the first finite one), so a large common offset such as `1e12 + x`
+/// costs no precision in the deviations; when that subtraction would
+/// overflow it keeps the raw values. It then divides by the largest
+/// absolute value, which keeps every intermediate in [-2, 2], so nothing
+/// overflows when cubed. The mean is taken in two passes (a first
+/// estimate, then the mean of the residuals added back). Returns `None`
+/// for fewer than four finite values, for zero spread, and for a
+/// non-finite result.
+pub fn moment_skewness(vals: &[f64]) -> Option<f64> {
+    let mut w: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
+    let n = w.len();
+    if n < 4 {
+        return None;
+    }
+    let x0 = w[0];
+    if w.iter().all(|&v| (v - x0).is_finite()) {
+        for v in &mut w {
+            *v -= x0;
+        }
+    }
+    let amax = w.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    if amax == 0.0 {
+        return None;
+    }
+    for v in &mut w {
+        *v /= amax;
+    }
+    let nf = n as f64;
+    let mean0 = w.iter().sum::<f64>() / nf;
+    let mean = mean0 + w.iter().map(|v| v - mean0).sum::<f64>() / nf;
+    let (mut m2, mut m3) = (0.0f64, 0.0f64);
+    for v in &w {
+        let d = v - mean;
+        let d2 = d * d;
+        m2 += d2;
+        m3 += d2 * d;
+    }
+    m2 /= nf;
+    m3 /= nf;
+    if m2 <= 0.0 {
+        return None;
+    }
+    let g = m3 / (m2 * m2.sqrt());
+    g.is_finite().then_some(g)
 }
 
 /// Format-signature mapping for a string: digits -> '#', lowercase -> 'a',
@@ -750,6 +805,101 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.category == onceover_report::Category::Formats));
+    }
+
+    fn skew_ref(x: &[f64]) -> f64 {
+        // Direct two-pass reference on small, well-scaled inputs.
+        let n = x.len() as f64;
+        let m = x.iter().sum::<f64>() / n;
+        let m2 = x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / n;
+        let m3 = x.iter().map(|v| (v - m).powi(3)).sum::<f64>() / n;
+        m3 / m2.powf(1.5)
+    }
+
+    #[test]
+    fn skewness_matches_closed_form_and_reference() {
+        // [0, 0, 0, 1]: mean 1/4, m2 = 3/16, m3 = 3/32, skew = 2/sqrt(3).
+        let g = moment_skewness(&[0.0, 0.0, 0.0, 1.0]).unwrap();
+        assert!((g - 2.0 / 3f64.sqrt()).abs() < 1e-12, "{g}");
+        // Symmetric data has zero skewness; mirrored data flips the sign.
+        let sym = [-3.0, -1.0, 0.0, 1.0, 3.0];
+        assert!(moment_skewness(&sym).unwrap().abs() < 1e-12);
+        let x: Vec<f64> = (1..=50).map(|i| (i as f64).powi(2) / 7.0).collect();
+        let neg: Vec<f64> = x.iter().map(|v| -v).collect();
+        let (gx, gn) = (moment_skewness(&x).unwrap(), moment_skewness(&neg).unwrap());
+        assert!((gx - skew_ref(&x)).abs() < 1e-12, "{gx}");
+        assert!((gx + gn).abs() < 1e-12);
+    }
+
+    #[test]
+    fn skewness_is_stable_under_offsets_and_scales() {
+        let base = [0.0, 0.0, 0.0, 1.0, 2.0, 7.0];
+        let g = moment_skewness(&base).unwrap();
+        for (shift, scale) in [
+            (1e12, 1.0),
+            (-1e15, 1.0),
+            (1e9, 1e-6),
+            (0.0, 1e300),
+            (0.0, 1e-300),
+            (0.0, f64::MAX / 8.0),
+        ] {
+            let v: Vec<f64> = base.iter().map(|x| shift + scale * x).collect();
+            let gv = moment_skewness(&v).unwrap();
+            // A shifted value is stored with the offset's precision
+            // (1e9 + 1e-6 * x is not exact), so the reference is the
+            // skewness of the stored values' differences, which are
+            // exact; unshifted cases compare to the base directly.
+            let expected = if shift == 0.0 {
+                g
+            } else {
+                let d: Vec<f64> = v.iter().map(|x| (x - v[0]) / scale).collect();
+                skew_ref(&d)
+            };
+            assert!(
+                (gv - expected).abs() < 1e-9,
+                "shift {shift} scale {scale}: {gv} vs {expected}"
+            );
+        }
+        // Values spanning the whole f64 range: the shift would
+        // overflow, the scaled computation still answers.
+        let wide = [-f64::MAX, 0.0, 0.0, f64::MAX, f64::MAX];
+        let gw = moment_skewness(&wide).unwrap();
+        let unit = [-1.0, 0.0, 0.0, 1.0, 1.0];
+        assert!((gw - skew_ref(&unit)).abs() < 1e-12, "{gw}");
+    }
+
+    #[test]
+    fn skewness_is_null_when_undefined() {
+        assert_eq!(moment_skewness(&[]), None);
+        assert_eq!(moment_skewness(&[1.0, 2.0, 3.0]), None);
+        assert_eq!(moment_skewness(&[5.0; 10]), None);
+        assert_eq!(moment_skewness(&[0.0; 10]), None);
+        assert_eq!(moment_skewness(&[1e15; 4]), None);
+        // Non-finite values are ignored, so these are three finite values.
+        assert_eq!(
+            moment_skewness(&[1.0, f64::NAN, 2.0, f64::INFINITY, 4.0]),
+            None
+        );
+        let g = moment_skewness(&[0.0, f64::NAN, 0.0, f64::NEG_INFINITY, 0.0, 1.0]).unwrap();
+        assert!((g - 2.0 / 3f64.sqrt()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn card_carries_skewness_and_keeps_other_stats() {
+        let vals: Vec<Option<f64>> = vec![Some(0.0), None, Some(0.0), Some(0.0), Some(1.0)];
+        let out = column_card("x", "float64", &TypedCol::F64 { vals: vals.into() });
+        let ns = out.card.numeric_stats.unwrap();
+        assert!((ns.skewness.unwrap() - 2.0 / 3f64.sqrt()).abs() < 1e-12);
+        assert_eq!(ns.zeros, 3);
+        assert_eq!(ns.min, Some(0.0));
+        assert_eq!(ns.max, Some(1.0));
+        assert_eq!(ns.mean, Some(0.25));
+        let ints: Vec<Option<i64>> = vec![Some(3); 20];
+        let out = column_card("c", "int64", &TypedCol::I64 { vals: ints.into() });
+        assert_eq!(out.card.numeric_stats.unwrap().skewness, None);
+        let empty: Vec<Option<f64>> = vec![None; 5];
+        let out = column_card("e", "float64", &TypedCol::F64 { vals: empty.into() });
+        assert_eq!(out.card.numeric_stats.map(|s| s.skewness), Some(None));
     }
 
     #[test]

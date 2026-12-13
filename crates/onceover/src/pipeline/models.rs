@@ -611,7 +611,61 @@ fn run_axis_passes(
     }
 }
 
-fn run_discontinuities_inner(state: &mut RunState<'_>, table: &TypedTable, prep: &PreparedFrame) {
+/// The designated target, when it qualifies for the restricted
+/// target-only discontinuity scan: a numeric column the frame model
+/// calls a measure, outside the scaffolding exclusions, with at least
+/// two distinct finite values.
+fn target_scan_column(
+    state: &RunState<'_>,
+    table: &TypedTable,
+    prep: &PreparedFrame,
+    measures: &[usize],
+) -> Option<usize> {
+    let name = state.cfg.target.as_deref()?;
+    let tci = table.names.iter().position(|n| n == name)?;
+    if !table.cols[tci].is_numeric()
+        || prep.scaffold_excluded.contains(&tci)
+        || !measures.contains(&tci)
+    {
+        return None;
+    }
+    let mut first: Option<f64> = None;
+    let varying = (0..table.n).any(|r| match table.cols[tci].numeric_at(r) {
+        Some(v) if v.is_finite() => match first {
+            None => {
+                first = Some(v);
+                false
+            }
+            Some(f) => v != f,
+        },
+        _ => false,
+    });
+    varying.then_some(tci)
+}
+
+/// The restricted scan's configuration: the standard tier's axis-only
+/// search (no diagonal pairs, at most 20,000 rows) at any budget that
+/// runs the screen, with the tier's deadline. Thresholds, the holdout
+/// split and the typing test are the screen's own.
+fn target_scan_config(tier: &onceover_mines::DiscConfig) -> onceover_mines::DiscConfig {
+    let standard = onceover_mines::DiscConfig {
+        fallback_top_axes: 6,
+        diagonals: false,
+        ..Default::default()
+    };
+    onceover_mines::DiscConfig {
+        row_cap: tier.row_cap.min(standard.row_cap),
+        deadline: tier.deadline,
+        ..standard
+    }
+}
+
+fn run_discontinuities_inner(
+    state: &mut RunState<'_>,
+    table: &TypedTable,
+    prep: &PreparedFrame,
+    model_basis: Option<&ModelBasis>,
+) {
     let measures: Vec<usize> = prep
         .frame
         .roles
@@ -620,10 +674,55 @@ fn run_discontinuities_inner(state: &mut RunState<'_>, table: &TypedTable, prep:
         .filter(|(_, r)| r.as_deref() == Some("measure"))
         .map(|(i, _)| i)
         .collect();
-    if !state.axis_explicit("discontinuities")
+    let gated = !state.axis_explicit("discontinuities")
         && prep.disc_axes.is_empty()
-        && !state.tier.disc.deadline.exceeded()
-    {
+        && !state.tier.disc.deadline.exceeded();
+    let target_scan = if gated && state.tier.disc.is_enabled() {
+        target_scan_column(state, table, prep, &measures)
+    } else {
+        None
+    };
+    if let Some(tci) = target_scan {
+        // No axis declared, but a numeric response is: scan that one
+        // target along every eligible numeric column. Recodings and
+        // identity partners of the target are not axes (the same
+        // exclusions the model-based passes apply).
+        let mut excluded = prep.scaffold_excluded.clone();
+        for c in model_basis.map(|b| b.excluded_for(tci)).unwrap_or_default() {
+            if !excluded.contains(&c) {
+                excluded.push(c);
+            }
+        }
+        excluded.sort_unstable();
+        let axes: Vec<usize> = (0..table.cols.len())
+            .filter(|&c| c != tci && table.cols[c].is_numeric() && !excluded.contains(&c))
+            .collect();
+        let cfg = target_scan_config(&state.tier.disc);
+        let out = profile_discontinuities(table, &excluded, Some(&[tci]), Some(&axes), &cfg);
+        if out.deadline_stopped {
+            state.deadline_hit = true;
+        }
+        let detail = format!(
+            "target-only scan: no numeric axis is declared, so only the designated target '{}' \
+             was screened, along its {} eligible numeric columns, axis units only (no diagonal \
+             pairs), on at most {} rows; other numeric columns were not screened as targets \
+             (declare an ordered_axis or name the detector to screen them); {}{}",
+            table.names[tci],
+            axes.len(),
+            cfg.row_cap,
+            out.coverage,
+            prep.exclusion_note
+        );
+        state.stamp(
+            "discontinuities",
+            if out.deadline_stopped {
+                PassInfo::capped(detail)
+            } else {
+                PassInfo::ran(detail)
+            },
+        );
+        state.findings.extend(out.findings);
+    } else if gated {
         state.stamp(
             "discontinuities",
             PassInfo::skipped(
@@ -710,7 +809,7 @@ fn run_outliers_slices_disc_drift(
     if !state.enabled("discontinuities") {
         state.check_deadline("discontinuities");
     } else {
-        run_discontinuities_inner(state, table, prep);
+        run_discontinuities_inner(state, table, prep, Some(model_basis));
     }
 
     if !state.check_deadline("drift") && state.enabled("drift") {
@@ -831,7 +930,9 @@ fn run_deadline_self_limiting_passes(
     weights: &ResolvedWeights,
 ) {
     if state.enabled("discontinuities") {
-        run_discontinuities_inner(state, table, prep);
+        // The deadline has expired, so the target-only scan (which
+        // needs the model basis) does not start.
+        run_discontinuities_inner(state, table, prep, None);
     }
     if state.enabled("hotspots") {
         let (enc, _) = encode(table, &state.tier.encode);

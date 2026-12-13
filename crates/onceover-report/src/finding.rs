@@ -253,6 +253,7 @@ impl Pattern {
                 | Self::ConditionalRule
                 | Self::OutcomeDistribution
                 | Self::OutcomeContrast
+                | Self::StepDiscontinuity
         )
     }
     /// The finding `type`: every pattern carries one, so consumers
@@ -463,6 +464,8 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "interaction_h", finding_type: "predictive", definition: "The dependence is stated through the Friedman-Popescu interaction statistic H for the named pair of inputs." },
     FormSpec { form: "step_shape", finding_type: "predictive", definition: "The fitted dependence of the target on the input is a step function." },
     FormSpec { form: "curved_shape", finding_type: "predictive", definition: "The fitted dependence of the target on the input is a smooth curve." },
+    FormSpec { form: "hinge_shape", finding_type: "predictive", definition: "The target follows the input along two straight lines joined at a cut: y = a + b*x + d*max(0, x - c)." },
+    FormSpec { form: "unordered_levels", finding_type: "predictive", definition: "The input's integer values act as unordered category labels: per-value means of the target differ reproducibly, and the numeric order of the values does not help predict it." },
     FormSpec { form: "pairwise_order", finding_type: "order_constraint", definition: "One column is at most the other on every row, compared row by row." },
     FormSpec { form: "pairwise_order", finding_type: "order_violation", definition: "The rows where one column exceeds the other, compared row by row." },
     FormSpec { form: "period_split", finding_type: "period_association", definition: "The association is stated separately in two periods of the time axis." },
@@ -1954,13 +1957,7 @@ impl Finding {
             }
             Pattern::StepDiscontinuity => {
                 spec.form = Some("step".into());
-                for k in [
-                    "kind",
-                    "threshold",
-                    "direction_deg",
-                    "boundary_slope",
-                    "boundary_intercept",
-                ] {
+                for k in ["kind", "axes", "threshold", "direction_deg", "boundary"] {
                     if let Some(v) = metrics.get(k) {
                         spec.definition.insert(k.into(), v.clone());
                     }
@@ -2064,6 +2061,27 @@ impl Finding {
                     spec.definition.insert(
                         "missing_values".into(),
                         json!("rows missing the target excluded; predictor handling follows the recorded model"),
+                    );
+                } else if let Some("hinge_shape") = metrics.get("form").and_then(Value::as_str) {
+                    spec.form = Some("hinge_shape".into());
+                    spec.definition.insert(
+                        "statistic".into(),
+                        json!("cut located on a fixed hash half of the complete pairs and frozen; the other half compares the hinge with a line, a line with a jump, and a cubic by paired squared-error statistics; the bar on the line comparison is calibrated across the predictors searched"),
+                    );
+                    spec.definition.insert(
+                        "missing_values".into(),
+                        json!("complete cases per predictor: rows missing or non-finite in the predictor or the target excluded"),
+                    );
+                } else if let Some("unordered_levels") = metrics.get("form").and_then(Value::as_str)
+                {
+                    spec.form = Some("unordered_levels".into());
+                    spec.definition.insert(
+                        "statistic".into(),
+                        json!("per-value means on a fixed hash half of the complete pairs, validated on the other against one mean and ordered running means; noise-adjusted ratio of adjacent to all-pairs mean squared differences of the value means"),
+                    );
+                    spec.definition.insert(
+                        "missing_values".into(),
+                        json!("complete cases per predictor: rows missing or non-finite in the predictor or the target excluded"),
                     );
                 } else if let Some(form @ ("step_shape" | "curved_shape")) =
                     metrics.get("form").and_then(Value::as_str)

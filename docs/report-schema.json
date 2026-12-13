@@ -439,6 +439,12 @@
             "null"
           ]
         },
+        "skewness": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "std": {
           "type": [
             "number",

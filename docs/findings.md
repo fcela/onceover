@@ -120,7 +120,8 @@ type, and a test checks the form literals assigned in the detector
 sources against the list. The forms in use include `value_mapping`,
 `affine`, `piecewise_linear`, `period_split`, `pivot`,
 `isolation_gap`, `excursion`, `hierarchy`, `interaction_h`,
-`step_shape`, `curved_shape`, and `pairwise_order`. A decision-table
+`step_shape`, `curved_shape`, `hinge_shape`, `unordered_levels`, and
+`pairwise_order`. A decision-table
 algorithm can support a predictive dependency without establishing
 an exact functional constraint. A high predictive score never
 upgrades a statement to an exact constraint.
@@ -139,6 +140,8 @@ upgrades a statement to an exact constraint.
 | `interaction_h` | `predictive` | The dependence is stated through the Friedman-Popescu interaction statistic H for the named pair of inputs. |
 | `step_shape` | `predictive` | The fitted dependence of the target on the input is a step function. |
 | `curved_shape` | `predictive` | The fitted dependence of the target on the input is a smooth curve. |
+| `hinge_shape` | `predictive` | The target follows the input along two straight lines joined at a cut: y = a + b*x + d*max(0, x - c). |
+| `unordered_levels` | `predictive` | The input's integer values act as unordered category labels: per-value means of the target differ reproducibly, and the numeric order of the values does not help predict it. |
 | `pairwise_order` | `order_constraint` | One column is at most the other on every row, compared row by row. |
 | `pairwise_order` | `order_violation` | The rows where one column exceeds the other, compared row by row. |
 | `period_split` | `period_association` | The association is stated separately in two periods of the time axis. |
@@ -240,6 +243,81 @@ cut. A predictor is reported only when a shape is decisive: for a step,
 for a curve, `curve_r2` ≥ 0.10 and `curvature` ≥ 0.05. The shares are of
 the target's total variance, so a weak curved term under a dominant
 second effect is not reported. At most 10 shape statements per target.
+A `step_shape` statement says a split fits better than a line on the
+same rows. It does not test the jump on rows the search did not see;
+that test is the `step_discontinuity` statement of the discontinuity
+screen, which carries the held-out jump, its z, and the scale typing
+that rejects steep smooth transitions.
+
+The same pass asks two more questions of each numeric predictor, on the
+predictor's complete, finite pairs with the target. Each row is assigned
+to a fit half or a validation half by a hash of its row index before any
+search, so the halves are the same for every predictor and every run.
+Candidates are located on the fit half and frozen; the validation half
+decides. The reporting bar on each question's main comparison is the
+one-sided normal quantile at `0.01 / m`, where `m` is the number of
+predictors the question evaluated (2.33 for one predictor, 3.72 for
+100). The bar, the counts, and the predictors that were evaluated but
+not reported are stated in the `target_shapes` coverage entry, so a
+predictor that was tested and found nothing is distinguishable from one
+that was not tested. Above 50,000 complete pairs a predictor's questions
+run on a deterministic positional subsample, which the coverage states;
+a run stopped by the deadline reads `capped`.
+
+A predictive statement with form `hinge_shape` answers "does a
+continuous bend fit?". The model is `y = a + b*x + d*max(0, x - c)`:
+one line up to the cut `c` and a second line, joined to the first,
+after it. The cut is searched between distinct fit-half values with at
+least 20 rows and 10% of the fit half on each side. On the validation
+half the frozen hinge is compared with a straight line, with a line plus
+a jump at the best fit-half split, and with a cubic polynomial (a smooth
+alternative with the same number of parameters). The comparisons use the
+paired statistic of per-row squared errors (`z_over_line`,
+`z_over_step`, `z_over_smooth`). The hinge is reported when it removes
+at least 2% of the validation squared error a line leaves
+(`validation_gain_over_line`, a share of `validation_sse_line`), `z_over_line` reaches the calibrated
+`z_bar`, both alternatives are beaten with `z` ≥ 2, and the validation
+half has at least 10 rows on each side of the cut. When the hinge beats
+the line but not the jump or the cubic, the pass abstains and counts the
+predictor as ambiguous. Evidence also carries `cut`, `slope_left` and
+`slope_right` (in the original units, refitted on all complete pairs at
+the frozen cut), the support on each side (`n_left`, `n_right`, and
+their fit and validation splits), the validation sums of squares of all
+four models, `predictors_searched`, and `step_cut`. A rejected jump
+supplies no slope evidence: the hinge test fits slopes itself. The
+`slope_break` statements of the ordered-axis battery describe a series
+along an ordered axis and are a separate test.
+
+A predictive statement with form `unordered_levels` answers "does the
+numeric order of this integer predictor help predict the target?". A
+predictor is eligible when every value is an integer, it has 13 to 200
+distinct values, and at least 80% of rows fall in values that occur at
+least twice. Per-value means on the fit half predict validation rows;
+the statement requires that they beat one overall mean by at least 2% of
+the validation variance with `z_signal` ≥ `z_bar`, that they beat the
+best of three ordered running means (windows of 3, 5 and 9 neighbouring
+values) with `z_over_ordered` ≥ 2, and that the noise-adjusted
+`adjacency_ratio` is at least 0.5. The ratio divides the mean squared
+difference between adjacent values' means by the same quantity over all
+pairs of values, each corrected for sampling noise with the pooled
+within-value variance; it is near 1 when neighbouring values are no more
+alike than arbitrary pairs and near 0 when the means move smoothly with
+the value. Evidence carries `n_levels`, `repeated_rows`,
+`repeated_share`, `adjacency_ratio`, `adjacent_msd`, `all_pairs_msd`,
+`validation_gain_over_mean`, `validation_gain_over_ordered`,
+`ordered_window`, `z_signal`, `z_over_ordered`, and `z_bar`. The
+statement suggests comparing the target across the values as categories.
+It does not change the column's inferred or declared role. When it is
+reported, the pass withholds `step_shape` and `hinge_shape` statements
+on the same predictor, since a threshold in an order that carries no
+information is not advice; the coverage counts the withheld statements.
+
+At most 10 `hinge_shape` and 10 `unordered_levels` statements per
+target, each list ranked by its validation gain. These two forms are not
+rationed by the report's per-target cap on predictive statements (3),
+so the full report carries every confirmed answer; the cap still
+applies to `step_shape`, `curved_shape`, and the other predictive
+statements.
 
 A predictive statement with no form named comes from the
 predictability screen (the `predictability` detector): a histogram gradient
@@ -1779,10 +1857,20 @@ axis scan covers them); at most one finding is reported per target
 and axis set; and when an axis step and a near-parallel diagonal step
 (within 25 degrees of the axis) type as the same jump at comparable
 strength, the axis step is reported unless the diagonal's |z| is at
-least 1.5x the axis step's. Evidence carries `kind`
-(`axis` or `diagonal`), `threshold` (original units for axis findings,
+least 1.5x the axis step's. The finding is directed: `subject.target`
+is the column whose level jumps and `subject.inputs` are the axis
+columns, so `report.select(target="y", type="step_discontinuity")`
+returns the jumps in `y`, and a jump in `x` along `y` is a separate
+statement with its own id. Evidence carries `kind`
+(`axis` or `diagonal`), `axes` (the axis columns in scan order),
+`threshold` (original units for axis findings,
 standardized for diagonal, with `direction_deg`), `jump`, `se`, `z`,
-`t_fit`, held-out `gain`, `type_ratio`, `type_gap_t`, and `type_z`. The
+`t_fit`, held-out `gain`, `type_ratio`, `type_gap_t`, and `type_z`.
+A diagonal finding also carries `boundary`: the line
+`c1 * axes[0] + c2 * axes[1] = k` in original units, with
+`coefficients` giving the same `c1` and `c2` keyed by column name.
+`subject.inputs` is sorted by name, so read the coefficients by name
+or through `axes`, never by position in `inputs`. The
 2026-11-02 battery measured this detector as the runtime outlier (0.43 s
 median marginal cost, +83.0 s of excess across 20 datasets), with the
 cost concentrated in the diagonal scan on wide tables. The diagonal
@@ -1790,6 +1878,18 @@ scan therefore runs only at the deep budget; the standard budget scans
 axes only. At the deep budget, a table with more than 20 numeric axes
 pairs the 10 strongest axes per target — 45 column pairs; tables with
 at most 20 numeric axes scan every pair.
+
+A default run scans along a declared numeric `ordered_axis` only. When
+the caller designates a target (`profile(df, target="y")`) and the
+target is a numeric column the frame model calls a measure, with at
+least two distinct finite values, a default run without a declared axis
+screens that one target along every eligible numeric column instead:
+axis units only, at most 20,000 rows, with the thresholds, holdout split
+and typing above. Recodings and identity partners of the target are not
+axes. The coverage entry begins `target-only scan` and states the
+number of axes. Other numeric columns are not screened as targets in
+that run; declare an `ordered_axis` or name the detector to screen
+them. At the quick budget the screen does not run.
 
 The `drift` detector (standard and deep budgets) compares periods of a
 declared time axis. It is on request: select it explicitly with
@@ -1892,6 +1992,7 @@ extensions are reported in coverage rather than silently changing the taxonomy.
 | `piecewise_relationship` | `dependencies/predictive`, form `piecewise_linear` |
 | `interaction_h` | `dependencies/predictive`, form `interaction_h` |
 | `step_shape`, `curved_shape` | `dependencies/predictive`, forms `step_shape` / `curved_shape` (target-aware mode only) |
+| `hinge_shape`, `unordered_levels` | `dependencies/predictive`, forms `hinge_shape` / `unordered_levels` (target-aware mode only) |
 | `prism_rule`, `association_rule` | `conditional_rules/if_then` |
 | `dependence` | `associations/statistical` |
 | `period_associations` | `associations/period_association` |

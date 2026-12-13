@@ -2075,9 +2075,13 @@
      "kind": "finding",
      "category": "dependencies",
      "type": "predictive",
+     "form": "unordered_levels",
      "target": "traffic_volume",
-     "expect": "missed",
-     "note": "The shapes pass evaluates 4 numeric predictors and reports 0 decisive shapes on 'traffic_volume'; no other pass states a predictive relation on it. Measured 2026-11-15 (issue #315)."
+     "columns_any": [
+      "clouds_all"
+     ],
+     "expect": "found",
+     "note": "Promoted 2026-12-13 (issue #482) from a known miss. Before: the shapes pass evaluated 4 numeric predictors and reported 0 decisive shapes on 'traffic_volume', and no other pass stated a predictive relation on it (measured 2026-11-15, issue #315). Now the target-shapes level-order question reads clouds_all's 60 integer values as unordered labels for traffic_volume: per-value means beat one mean by 3.1% of validation variance and beat ordered running means, adjacency ratio 0.95. Reviewed against the raw data: neighbouring codes differ sharply (clouds_all 1: 12,761 rows, mean 2,791; 5: 1,094 rows, mean 4,134; 0: 1,988 rows, mean 3,383; 90: 16,442 rows, mean 3,264). The measured statement holds; the likely cause is that the weather feed reports different cloud codes at different hours, so the marginal per-value means carry the hour-of-day pattern. Kept visible as a real-data disagreement: cloud cover is an ordered quantity, and the statement describes its marginal relation to the target, not its meaning. Record: docs/benchmarks/2026-12-13-target-shape-evidence.md."
     },
     {
      "kind": "finding",

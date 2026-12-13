@@ -20,7 +20,19 @@
 //! cut (`step_at`) — the same quantity the discontinuity screen
 //! reports for its jumps, so the two findings corroborate by value
 //! when both fire.
+//!
+//! Two further questions run on the same complete pairs (issue #482,
+//! `shape_questions`): whether a continuous hinge fits (`hinge_shape`),
+//! and whether an integer predictor's numeric order carries information
+//! (`unordered_levels`). Both locate their candidates on a fixed half
+//! of the rows and validate on the other; their reporting bars are
+//! calibrated across the predictors searched.
 
+use crate::deadline::Deadline;
+use crate::shape_questions::{
+    calibrated_bar, hinge_fit, hinge_verdict, level_fit, level_screen, levels_unordered, Halves,
+    HingeFit, HingeSettings, HingeVerdict, LevelFit, LevelSettings,
+};
 use onceover_core::{TypedCol, TypedTable};
 use onceover_report::{EvidenceBasis, Finding, Method, Pattern};
 use serde_json::json;
@@ -38,6 +50,21 @@ pub struct ShapesConfig {
     pub step_share_min: f64,
     pub curve_r2_min: f64,
     pub curvature_min: f64,
+    /// Complete pairs per predictor used by the hinge and level
+    /// questions; above it a deterministic positional subsample is
+    /// used and the coverage says so. The step/curve diagnostics use
+    /// every complete pair.
+    pub question_row_cap: usize,
+    /// Family-wise level of each question's reporting bar, split
+    /// across the predictors searched (Bonferroni).
+    pub alpha: f64,
+    pub hinge: HingeSettings,
+    pub levels: LevelSettings,
+    /// Findings caps for the two questions, per designated target.
+    pub max_hinge_findings: usize,
+    pub max_level_findings: usize,
+    /// Polled before each predictor; a stopped pass reports `capped`.
+    pub deadline: Deadline,
 }
 
 impl Default for ShapesConfig {
@@ -50,8 +77,23 @@ impl Default for ShapesConfig {
             step_share_min: 0.8,
             curve_r2_min: 0.10,
             curvature_min: 0.05,
+            question_row_cap: 50_000,
+            alpha: 0.01,
+            hinge: HingeSettings::default(),
+            levels: LevelSettings::default(),
+            max_hinge_findings: 10,
+            max_level_findings: 10,
+            deadline: Deadline::none(),
         }
     }
+}
+
+/// The pass's findings, its coverage line, and whether the search
+/// stopped early (deadline) so that its negatives are partial.
+pub struct ShapesOutcome {
+    pub findings: Vec<Finding>,
+    pub coverage: String,
+    pub capped: bool,
 }
 
 /// The ported per-column diagnostics, plus the located step cut
@@ -209,23 +251,31 @@ pub fn profile_target_shapes(
     target_name: &str,
     cfg: &ShapesConfig,
     basis: &crate::gbm::ModelBasis,
-) -> (Vec<Finding>, String) {
+) -> ShapesOutcome {
+    let early = |coverage: String| ShapesOutcome {
+        findings: Vec::new(),
+        coverage,
+        capped: false,
+    };
     let Some(tci) = table.names.iter().position(|n| n == target_name) else {
-        return (
-            Vec::new(),
-            format!("designated target '{target_name}' is not a column of the frame"),
-        );
+        return early(format!(
+            "designated target '{target_name}' is not a column of the frame"
+        ));
     };
     let Some(target_vals) = column_f64(table, tci) else {
-        return (
-            Vec::new(),
-            format!("designated target '{target_name}' is not numeric; shape decomposition needs a numeric target"),
-        );
+        return early(format!(
+            "designated target '{target_name}' is not numeric; shape decomposition needs a numeric target"
+        ));
     };
 
-    let mut scored: Vec<(f64, Finding)> = Vec::new();
+    let mut scored: Vec<(f64, usize, Finding)> = Vec::new();
+    let mut hinges: Vec<(usize, HingeFit)> = Vec::new();
+    let mut levels: Vec<(usize, LevelFit)> = Vec::new();
     let mut n_predictors = 0usize;
     let mut n_evaluated = 0usize;
+    let mut n_level_eligible = 0usize;
+    let mut n_sampled = 0usize;
+    let mut stopped_after: Option<usize> = None;
     let excluded = basis.excluded_for(tci);
     for ci in 0..table.cols.len() {
         // A scaffolding column, a recoding or indicator, or an
@@ -237,12 +287,18 @@ pub fn profile_target_shapes(
         let Some(pred_vals) = column_f64(table, ci) else {
             continue;
         };
+        if cfg.deadline.exceeded() {
+            stopped_after = Some(n_predictors);
+            break;
+        }
         n_predictors += 1;
+        let mut rows: Vec<usize> = Vec::new();
         let mut xs: Vec<f64> = Vec::new();
         let mut ys: Vec<f64> = Vec::new();
         for r in 0..table.n {
             if let (Some(x), Some(y)) = (pred_vals[r], target_vals[r]) {
                 if x.is_finite() && y.is_finite() {
+                    rows.push(r);
                     xs.push(x);
                     ys.push(y);
                 }
@@ -265,20 +321,289 @@ pub fn profile_target_shapes(
             let rank_key = if is_step { d.step_r2 } else { d.curve_r2 };
             scored.push((
                 rank_key,
+                ci,
                 make_finding(table, ci, target_name, &d, xs.len(), is_step),
             ));
         }
+
+        // The hinge and level questions, on at most
+        // `question_row_cap` pairs.
+        let (qrows, qx, qy) = if xs.len() > cfg.question_row_cap {
+            n_sampled += 1;
+            let keep = onceover_core::positional_rows(xs.len(), cfg.question_row_cap);
+            (
+                keep.iter().map(|&k| rows[k as usize]).collect::<Vec<_>>(),
+                keep.iter().map(|&k| xs[k as usize]).collect::<Vec<_>>(),
+                keep.iter().map(|&k| ys[k as usize]).collect::<Vec<_>>(),
+            )
+        } else {
+            (rows, xs, ys)
+        };
+        let halves = Halves::new(&qrows, &qx, &qy);
+        if let Some(h) = hinge_fit(&halves, &qx, &qy, &cfg.hinge) {
+            hinges.push((ci, h));
+        }
+        if let Some(screen) = level_screen(&qx, &cfg.levels) {
+            n_level_eligible += 1;
+            if let Some(l) = level_fit(&screen, &qrows, &qy, &cfg.levels) {
+                levels.push((ci, l));
+            }
+        }
     }
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.claim.cmp(&b.1.claim)));
+
+    // Calibrated verdicts over the predictors each question searched.
+    let level_bar = calibrated_bar(cfg.alpha, levels.len());
+    let mut unordered: Vec<(usize, LevelFit)> = levels
+        .into_iter()
+        .filter(|(_, l)| levels_unordered(l, &cfg.levels, level_bar))
+        .collect();
+    let label_cols: Vec<usize> = unordered.iter().map(|(ci, _)| *ci).collect();
+    let hinge_bar = calibrated_bar(cfg.alpha, hinges.len());
+    let n_hinge_evaluated = hinges.len();
+    let mut confirmed: Vec<(usize, HingeFit)> = Vec::new();
+    let mut ambiguous: Vec<usize> = Vec::new();
+    for (ci, h) in hinges {
+        match hinge_verdict(&h, &cfg.hinge, hinge_bar) {
+            HingeVerdict::Confirmed => confirmed.push((ci, h)),
+            HingeVerdict::Ambiguous => ambiguous.push(ci),
+            HingeVerdict::NoHinge => {}
+        }
+    }
+
+    // A predictor whose level order carries no information gets no
+    // threshold advice: its step and hinge statements are withheld.
+    let mut n_suppressed = 0usize;
+    scored.retain(|(_, ci, f)| {
+        let threshold = f.metrics().get("form").and_then(|v| v.as_str()) == Some("step_shape");
+        let drop = threshold && label_cols.contains(ci);
+        n_suppressed += usize::from(drop);
+        !drop
+    });
+    confirmed.retain(|(ci, _)| {
+        let drop = label_cols.contains(ci);
+        n_suppressed += usize::from(drop);
+        !drop
+    });
+
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.claim.cmp(&b.2.claim)));
+    let n_shapes = scored.len();
     scored.truncate(cfg.max_findings);
-    let findings: Vec<Finding> = scored.into_iter().map(|(_, f)| f).collect();
-    let coverage = format!(
-        "target '{target_name}' designated; {} numeric predictors, {} evaluated on complete cases (rows missing the predictor or the target excluded); {} decisive shapes reported",
+    confirmed.sort_by(|a, b| {
+        b.1.gain_over_line
+            .total_cmp(&a.1.gain_over_line)
+            .then(table.names[a.0].cmp(&table.names[b.0]))
+    });
+    let n_confirmed = confirmed.len();
+    confirmed.truncate(cfg.max_hinge_findings);
+    unordered.sort_by(|a, b| {
+        b.1.gain_over_mean
+            .total_cmp(&a.1.gain_over_mean)
+            .then(table.names[a.0].cmp(&table.names[b.0]))
+    });
+    let n_unordered = unordered.len();
+    unordered.truncate(cfg.max_level_findings);
+
+    let mut findings: Vec<Finding> = scored.into_iter().map(|(_, _, f)| f).collect();
+    for (ci, h) in &confirmed {
+        findings.push(make_hinge_finding(
+            table,
+            *ci,
+            target_name,
+            h,
+            hinge_bar,
+            n_hinge_evaluated,
+        ));
+    }
+    for (ci, l) in &unordered {
+        findings.push(make_levels_finding(table, *ci, target_name, l, level_bar));
+    }
+
+    let withheld = |total: usize, cap: usize| {
+        if total > cap {
+            format!(" ({} more withheld by the {cap}-finding cap)", total - cap)
+        } else {
+            String::new()
+        }
+    };
+    let mut coverage = format!(
+        "target '{target_name}' designated; {} numeric predictors, {} evaluated on complete cases (rows missing the predictor or the target excluded); {} decisive step or curve shapes reported{}",
         n_predictors,
         n_evaluated,
-        findings.len()
+        n_shapes.min(cfg.max_findings),
+        withheld(n_shapes, cfg.max_findings),
     );
-    (findings, coverage)
+    let ambiguous_names: Vec<&str> = ambiguous
+        .iter()
+        .take(10)
+        .map(|&ci| table.names[ci].as_str())
+        .collect();
+    coverage.push_str(&format!(
+        "; hinge question (y = a + b*x + d*max(0, x - c), cut located on a fixed half of the rows, checked on the other against a line, a line with a jump, and a cubic): {} predictors evaluated, bar z >= {:.2} (alpha {} over {}), {} confirmed{}, {} ambiguous and not reported (a jump or a smooth curve fits as well){}",
+        n_hinge_evaluated,
+        hinge_bar,
+        cfg.alpha,
+        n_hinge_evaluated.max(1),
+        n_confirmed.min(cfg.max_hinge_findings),
+        withheld(n_confirmed, cfg.max_hinge_findings),
+        ambiguous.len(),
+        if ambiguous_names.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", ambiguous_names.join(", "))
+        },
+    ));
+    coverage.push_str(&format!(
+        "; level-order question ({}-{} repeated integer values, at least {:.0}% of rows in repeated values): {} eligible, bar z >= {:.2}, {} read as unordered labels{}",
+        cfg.levels.min_levels,
+        cfg.levels.max_levels,
+        100.0 * cfg.levels.repeated_share_min,
+        n_level_eligible,
+        level_bar,
+        n_unordered.min(cfg.max_level_findings),
+        withheld(n_unordered, cfg.max_level_findings),
+    ));
+    if n_suppressed > 0 {
+        coverage.push_str(&format!(
+            "; {n_suppressed} step or hinge statements withheld on predictors whose level order carries no information"
+        ));
+    }
+    if n_sampled > 0 {
+        coverage.push_str(&format!(
+            "; the hinge and level questions used a positional subsample of {} complete pairs for {} predictors",
+            cfg.question_row_cap, n_sampled
+        ));
+    }
+    if let Some(k) = stopped_after {
+        coverage.push_str(&format!(
+            "; deadline reached after {k} predictors: the remaining predictors were not examined, so their absence is not a negative result"
+        ));
+    }
+    ShapesOutcome {
+        findings,
+        coverage,
+        capped: stopped_after.is_some(),
+    }
+}
+
+fn make_hinge_finding(
+    table: &TypedTable,
+    ci: usize,
+    target_name: &str,
+    h: &HingeFit,
+    bar: f64,
+    searched: usize,
+) -> Finding {
+    let pname = &table.names[ci];
+    let mut params: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    params.insert("columns".into(), json!([pname.clone(), target_name]));
+    params.insert("inputs".into(), json!([pname.clone()]));
+    params.insert("target".into(), json!(target_name));
+    params.insert("column".into(), json!(target_name));
+    let mut m: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    m.insert("form".into(), json!("hinge_shape"));
+    m.insert("cut".into(), json!(h.cut));
+    m.insert("slope_left".into(), json!(h.slope_left));
+    m.insert("slope_right".into(), json!(h.slope_right));
+    m.insert("n_left".into(), json!(h.n_left));
+    m.insert("n_right".into(), json!(h.n_right));
+    m.insert("n_fit_left".into(), json!(h.n_fit_left));
+    m.insert("n_fit_right".into(), json!(h.n_fit_right));
+    m.insert("n_validation_left".into(), json!(h.n_val_left));
+    m.insert("n_validation_right".into(), json!(h.n_val_right));
+    m.insert("n_used".into(), json!(h.n_left + h.n_right));
+    m.insert("validation_gain_over_line".into(), json!(h.gain_over_line));
+    m.insert("validation_sse_line".into(), json!(h.sse_line));
+    m.insert("validation_sse_hinge".into(), json!(h.sse_hinge));
+    m.insert("validation_sse_step".into(), json!(h.sse_step));
+    m.insert("validation_sse_smooth".into(), json!(h.sse_smooth));
+    m.insert("validation_sst".into(), json!(h.sst));
+    m.insert("z_over_line".into(), json!(h.t_line));
+    m.insert("z_over_step".into(), json!(h.t_step));
+    m.insert("z_over_smooth".into(), json!(h.t_smooth));
+    m.insert("z_bar".into(), json!(bar));
+    m.insert("predictors_searched".into(), json!(searched));
+    m.insert("step_cut".into(), json!(h.step_cut));
+    let claim = format!(
+        "{target_name} follows {pname} along two joined lines that bend at {pname} = {}: slope {} below the bend and {} above it; on rows not used to locate the bend the hinge removes {:.1}% of the squared error a straight line leaves in {target_name}, and it also beats a line with a jump and a cubic curve",
+        crate::fmt_float(h.cut),
+        crate::fmt_float(h.slope_left),
+        crate::fmt_float(h.slope_right),
+        100.0 * h.gain_over_line,
+    );
+    Finding::new(
+        Pattern::PredictiveDependency,
+        params,
+        claim,
+        EvidenceBasis::Measured,
+        (0.5 + 0.35 * h.gain_over_line).min(0.9),
+        m,
+        Some(format!(
+            "model {target_name} with a hinge (a linear spline with one knot) in {pname} at the recorded cut; a straight line misstates both slopes"
+        )),
+        Method::new(
+            "target_shapes",
+            "continuous hinge located on a fixed half of the complete pairs and validated on the other against a line, a line with a jump, and a cubic",
+            "onceover target shapes v2 (issue #482)",
+        ),
+    )
+}
+
+fn make_levels_finding(
+    table: &TypedTable,
+    ci: usize,
+    target_name: &str,
+    l: &LevelFit,
+    bar: f64,
+) -> Finding {
+    let pname = &table.names[ci];
+    let mut params: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    params.insert("columns".into(), json!([pname.clone(), target_name]));
+    params.insert("inputs".into(), json!([pname.clone()]));
+    params.insert("target".into(), json!(target_name));
+    params.insert("column".into(), json!(target_name));
+    let mut m: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    m.insert("form".into(), json!("unordered_levels"));
+    m.insert("n_levels".into(), json!(l.n_levels));
+    m.insert("repeated_rows".into(), json!(l.repeated_rows));
+    m.insert(
+        "repeated_share".into(),
+        json!(l.repeated_rows as f64 / l.n_rows.max(1) as f64),
+    );
+    m.insert("n_used".into(), json!(l.n_rows));
+    m.insert("adjacency_ratio".into(), json!(l.adjacency_ratio));
+    m.insert("adjacent_msd".into(), json!(l.adjacent_msd));
+    m.insert("all_pairs_msd".into(), json!(l.all_pairs_msd));
+    m.insert("validation_gain_over_mean".into(), json!(l.gain_over_mean));
+    m.insert(
+        "validation_gain_over_ordered".into(),
+        json!(l.gain_over_ordered),
+    );
+    m.insert("ordered_window".into(), json!(l.ordered_window));
+    m.insert("z_signal".into(), json!(l.t_signal));
+    m.insert("z_over_ordered".into(), json!(l.t_order));
+    m.insert("z_bar".into(), json!(bar));
+    let claim = format!(
+        "{pname}'s {} integer values act as unordered labels for {target_name}: per-value means of {target_name} predict rows not used to estimate them better than one overall mean ({:.1}% of variance) and better than smoothing over neighbouring values, and adjacent values differ as much as arbitrary pairs (adjacency ratio {:.2})",
+        l.n_levels,
+        100.0 * l.gain_over_mean,
+        l.adjacency_ratio,
+    );
+    Finding::new(
+        Pattern::PredictiveDependency,
+        params,
+        claim,
+        EvidenceBasis::Measured,
+        (0.5 + 0.35 * l.gain_over_mean).min(0.9),
+        m,
+        Some(format!(
+            "compare {target_name} across {pname}'s values as categories (a factor term) rather than through a threshold or trend in {pname}; the column's inferred or declared role is unchanged"
+        )),
+        Method::new(
+            "target_shapes",
+            "per-value means validated on a fixed half of the complete pairs against one mean and ordered running means, with a noise-adjusted adjacency ratio",
+            "onceover target shapes v2 (issue #482)",
+        ),
+    )
 }
 
 fn make_finding(
@@ -407,6 +732,68 @@ mod tests {
         let d = shape_diagnostics(&xs, &ys);
         assert!(d.curvature() > 0.05, "curvature = {}", d.curvature());
         assert!(d.spearman > 0.99, "spearman = {}", d.spearman);
+    }
+
+    fn table_of(cols: Vec<(&str, Vec<f64>)>) -> TypedTable<'static> {
+        let n = cols[0].1.len();
+        TypedTable {
+            n,
+            names: cols.iter().map(|(name, _)| name.to_string()).collect(),
+            dtypes: vec!["float64".to_string(); cols.len()],
+            cols: cols
+                .into_iter()
+                .map(|(_, v)| TypedCol::F64 {
+                    vals: v.into_iter().map(Some).collect::<Vec<_>>().into(),
+                })
+                .collect(),
+            row_keys_cache: std::sync::OnceLock::new(),
+        }
+    }
+
+    #[test]
+    fn expired_deadline_reads_as_capped_with_no_predictor_examined() {
+        let x: Vec<f64> = (0..400).map(|i| i as f64 / 400.0).collect();
+        let y: Vec<f64> = x.iter().map(|v| v + 5.0 * (v - 0.4).max(0.0)).collect();
+        let table = table_of(vec![("x", x), ("y", y)]);
+        let cfg = ShapesConfig {
+            deadline: Deadline::at(std::time::Instant::now() - std::time::Duration::from_secs(1)),
+            ..Default::default()
+        };
+        let out = profile_target_shapes(&table, "y", &cfg, &crate::gbm::ModelBasis::default());
+        assert!(out.capped);
+        assert!(out.findings.is_empty());
+        assert!(out.coverage.contains("deadline reached after 0 predictors"));
+    }
+
+    #[test]
+    fn hinge_on_a_grid_is_reported_with_its_form() {
+        let x: Vec<f64> = (0..1200).map(|i| i as f64 / 1200.0).collect();
+        let y: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                v + 5.0 * (v - 0.4).max(0.0) + 0.05 * (((i * 7919) % 101) as f64 / 101.0 - 0.5)
+            })
+            .collect();
+        let table = table_of(vec![("x", x), ("y", y)]);
+        let out = profile_target_shapes(
+            &table,
+            "y",
+            &ShapesConfig::default(),
+            &crate::gbm::ModelBasis::default(),
+        );
+        assert!(!out.capped);
+        let hinge = out
+            .findings
+            .iter()
+            .find(|f| f.metrics()["form"] == "hinge_shape")
+            .expect("hinge reported");
+        assert_eq!(hinge.specification.form.as_deref(), Some("hinge_shape"));
+        assert_eq!(hinge.subject.inputs, vec!["x".to_string()]);
+        assert_eq!(hinge.subject.target.as_deref(), Some("y"));
+        let cut = hinge.metrics()["cut"].as_f64().unwrap();
+        assert!((cut - 0.4).abs() < 0.02, "{cut}");
+        hinge.validate().unwrap();
     }
 
     #[test]

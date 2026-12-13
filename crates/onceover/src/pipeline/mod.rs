@@ -120,6 +120,7 @@ impl<'cfg> RunState<'cfg> {
                 onceover_mines::Deadline::at(start + d)
             });
         tier.disc.deadline = pass_deadline;
+        tier.shapes.deadline = pass_deadline;
         tier.hotspots.deadline = pass_deadline;
         tier.surprises.deadline = pass_deadline;
         tier.surprises.require_rare_breakers = !cfg

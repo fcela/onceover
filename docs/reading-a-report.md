@@ -96,6 +96,70 @@ records. The detector also reports categorical values that break a nearly
 universal pattern within a context; see the
 [extreme-value chapter](book/methodology/extreme_values.ipynb).
 
+## Read a numeric column card
+
+Every numeric column has a card at `report.columns[name]`. Its
+`numeric_stats` record holds `min`, `max`, `mean`, `std` (population),
+`q25`, `q50`, `q75`, `zeros`, `negatives`, `integral`, and `skewness`.
+The statistics are computed on the rows the profile ran on. For a
+sampled source they describe the sample. `report.data["source"]` states
+the sample size and seed. Non-finite values (NaN, ±inf) count as missing
+in `null_count` and enter none of the statistics.
+
+`skewness` is the population moment skewness of the finite values:
+
+```text
+skewness = mean(((x - mean(x)) / std_pop(x)) ** 3)
+```
+
+No small-sample bias correction is applied, so it matches
+`scipy.stats.skew(x, bias=True)` and the NumPy expression above. It is
+null for fewer than four finite values, for a constant column, and when
+the result is not a finite number. A positive value means the right tail
+is longer than the left. A single extreme value can move it a long way.
+On its own it tells you neither which transform fits nor whether one is
+needed.
+
+The card does not decide whether a column deserves a transform. A
+caller applies its own rule. For example, a rule that flags strictly
+positive columns with `skewness > 2` as log candidates, and nonnegative
+columns that contain zeros as `log1p` candidates, reads:
+
+```python
+def transform_candidate(card):
+    ns = card.get("numeric_stats") or {}
+    g = ns.get("skewness")
+    if g is None or g <= 2 or ns.get("min") is None:
+        return None
+    if ns["min"] > 0:
+        return "log"                       # strictly positive
+    if ns["min"] == 0 and ns["negatives"] == 0:
+        return "log1p"                     # nonnegative, has zeros
+    return None                            # takes negative values
+
+candidates = {
+    name: kind
+    for name, card in report.columns.items()
+    if (kind := transform_candidate(card)) is not None
+}
+```
+
+Read the other card fields alongside it:
+
+| question | fields |
+|---|---|
+| How many values are missing? | `null_count` (nulls plus non-finite values) and `null_fraction` |
+| What share of the present values are zero? | `numeric_stats.zeros / (n - null_count)`, defined when `n > null_count` |
+| Does the column take negative values? | `numeric_stats.negatives` (count) and `numeric_stats.min` |
+| Is it a count or a code? | `dtype`, `numeric_stats.integral`, `distinct`, `distinct_ratio`, and `card_role` |
+
+A large zero share alone does not show zero inflation. A count with a
+small mean has many zeros under an ordinary Poisson model. Deciding
+between the two needs a model for the nonzero part, which the card does
+not fit. `card_role` describes how the column's values are distributed
+(for example `categorical` for few repeated values). It is not a
+modelling recommendation, and the skewness does not change it.
+
 ## Separate mappings from predictions
 
 A functional dependency checks whether equal inputs map to equal outputs
