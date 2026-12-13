@@ -253,6 +253,7 @@ impl Pattern {
                 | Self::ConditionalRule
                 | Self::OutcomeDistribution
                 | Self::OutcomeContrast
+                | Self::StepDiscontinuity
         )
     }
     /// The finding `type`: every pattern carries one, so consumers
@@ -1954,13 +1955,7 @@ impl Finding {
             }
             Pattern::StepDiscontinuity => {
                 spec.form = Some("step".into());
-                for k in [
-                    "kind",
-                    "threshold",
-                    "direction_deg",
-                    "boundary_slope",
-                    "boundary_intercept",
-                ] {
+                for k in ["kind", "axes", "threshold", "direction_deg", "boundary"] {
                     if let Some(v) = metrics.get(k) {
                         spec.definition.insert(k.into(), v.clone());
                     }

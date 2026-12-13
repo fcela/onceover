@@ -1737,16 +1737,24 @@ fn make_finding(
     let (type_z, gap) = typing;
     let (ratio, gap_t) = gap.unwrap_or((f64::NAN, f64::NAN));
 
+    // The jump is directed: the target's level changes across a boundary
+    // in the axis columns. The subject names both roles, so
+    // `select(target=...)` finds the jump and a jump in x along y is a
+    // different statement from a jump in y along x. Subject inputs are
+    // sorted; `axes` keeps the scan order, which is the order of the
+    // boundary coefficients.
+    let axis_names: Vec<String> = f.axes.iter().map(|&a| table.names[a].clone()).collect();
     let mut params: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut cols = vec![tname.to_string()];
-    for &a in &f.axes {
-        cols.push(table.names[a].clone());
-    }
+    cols.extend(axis_names.iter().cloned());
     params.insert("columns".into(), json!(cols));
     params.insert("column".into(), json!(tname));
+    params.insert("target".into(), json!(tname));
+    params.insert("inputs".into(), json!(axis_names));
 
     let mut metrics: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     metrics.insert("kind".into(), json!(f.kind));
+    metrics.insert("axes".into(), json!(axis_names));
     metrics.insert("jump".into(), json!(cand.jump));
     metrics.insert("se".into(), json!(cand.se));
     metrics.insert("z".into(), json!(cand.z));
@@ -1783,7 +1791,16 @@ fn make_finding(
         let ((m1, sd1), (m2, sd2)) = (f.axis_stats[0], f.axis_stats[1]);
         let (c1, c2) = (c / sd1, s / sd2);
         let k = cand.threshold + c1 * m1 + c2 * m2;
-        metrics.insert("boundary".into(), json!({"c1": c1, "c2": c2, "k": k}));
+        // `c1` multiplies axes[0] and `c2` axes[1]; `coefficients`
+        // keys the same numbers by column name, so a reader does not
+        // depend on the axis order.
+        let mut coefficients = serde_json::Map::new();
+        coefficients.insert(axis_names[0].clone(), json!(c1));
+        coefficients.insert(axis_names[1].clone(), json!(c2));
+        metrics.insert(
+            "boundary".into(),
+            json!({"c1": c1, "c2": c2, "k": k, "coefficients": coefficients}),
+        );
         format!(
             "{} jumps by {:+} across the line {} * {} {} {} * {} = {} (z {:+.1} on rows not used to find it)",
             tname,
@@ -2301,6 +2318,41 @@ mod tests {
                 "planted diagonal step not reported: {:?}",
                 f1.iter().map(|f| &f.claim).collect::<Vec<_>>()
             );
+            // Every jump names its target and its axis inputs; the
+            // target is never one of its own inputs.
+            for f in &f1 {
+                let t = f.subject.target.as_deref().expect("jump names its target");
+                assert!(f.claim.starts_with(&format!("{t} jumps")), "{}", f.claim);
+                assert!(!f.subject.inputs.iter().any(|c| c == t));
+                let axes = f.metrics()["axes"].as_array().unwrap();
+                let mut sorted: Vec<String> = axes
+                    .iter()
+                    .map(|a| a.as_str().unwrap().to_string())
+                    .collect();
+                sorted.sort();
+                assert_eq!(f.subject.inputs, sorted);
+                f.validate().unwrap();
+            }
+            let axis = f1
+                .iter()
+                .find(|f| f.subject.target.as_deref() == Some("y_axis"))
+                .unwrap();
+            assert_eq!(axis.subject.inputs, vec!["x1".to_string()]);
+            let diag = f1
+                .iter()
+                .find(|f| {
+                    f.subject.target.as_deref() == Some("y_diag")
+                        && f.metrics()["kind"] == "diagonal"
+                })
+                .unwrap();
+            assert_eq!(
+                diag.subject.inputs,
+                vec!["x1".to_string(), "x2".to_string()]
+            );
+            let b = &diag.metrics()["boundary"];
+            let axes = diag.metrics()["axes"].as_array().unwrap();
+            assert_eq!(b["coefficients"][axes[0].as_str().unwrap()], b["c1"]);
+            assert_eq!(b["coefficients"][axes[1].as_str().unwrap()], b["c2"]);
         }
     }
 

@@ -40,7 +40,10 @@ def test_axis_step_found():
     steps = _steps(report)
     assert steps, "no step finding reported"
     top = steps[0]
-    assert top["subject"].get("target") is None  # changes category: no target role
+    # The jump is directed: y's level changes where x crosses the cut.
+    assert top["subject"]["target"] == "y"
+    assert top["subject"]["inputs"] == ["x"]
+    assert top["category"] == "changes"
     cols = set(top["subject"]["columns"])
     assert cols == {"x", "y"}
     ev = top["evidence"][0]["metrics"]
@@ -172,3 +175,70 @@ def test_quick_budget_skips_screen():
     df = pl.DataFrame({"x": x, "y": y})
     report = onceover.profile(df, budget="quick", detectors=["discontinuities"])
     assert _steps(report) == []
+
+
+def _axis_step_frame(seed=0, n=900):
+    rng = random.Random(seed)
+    x = [rng.random() for _ in range(n)]
+    y = [(2.0 if xi > 0.6 else 0.0) + 1.5 * xi + 0.3 * rng.gauss(0, 1) for xi in x]
+    return pl.DataFrame({"x": x, "y": y, "w": [rng.gauss(0, 1) for _ in range(n)]})
+
+
+def test_select_finds_a_jump_by_its_target():
+    report = onceover.profile(_axis_step_frame(), detectors=["discontinuities"])
+    hits = report.select(target="y", type="step_discontinuity")
+    assert [h["subject"]["inputs"] for h in hits] == [["x"]]
+    assert report.select(target="x", type="step_discontinuity") == []
+    assert report.select(target="w", type="step_discontinuity") == []
+
+
+def test_reversed_roles_are_distinct_statements():
+    # The same pair with the roles swapped: x jumps where y crosses 0.6.
+    df = _axis_step_frame().rename({"x": "y", "y": "x"})
+    report = onceover.profile(df, detectors=["discontinuities"])
+    hits = report.select(type="step_discontinuity")
+    assert hits and all(h["subject"]["target"] == "x" for h in hits)
+    assert all(h["subject"]["inputs"] == ["y"] for h in hits)
+    original = onceover.profile(_axis_step_frame(), detectors=["discontinuities"])
+    ids = {h["id"] for h in original.select(type="step_discontinuity")}
+    assert ids.isdisjoint({h["id"] for h in hits})
+
+
+def test_jump_ids_are_stable_and_diff_is_empty():
+    a = onceover.profile(_axis_step_frame(), detectors=["discontinuities"])
+    b = onceover.profile(_axis_step_frame(), detectors=["discontinuities"])
+    ids_a = [h["id"] for h in a.select(type="step_discontinuity")]
+    assert ids_a and ids_a == [h["id"] for h in b.select(type="step_discontinuity")]
+    d = a.diff(b)
+    assert not d["added"] and not d["removed"]
+
+
+def test_diagonal_coefficients_map_to_named_columns_after_sorting():
+    # Name the axes so the scan order (column order: zeta, alpha) is
+    # the reverse of the sorted subject inputs (alpha, zeta).
+    rng = random.Random(2)
+    n = 1200
+    s0 = [rng.random() for _ in range(n)]
+    s1 = [rng.random() for _ in range(n)]
+    y = [
+        (2.0 if b > 0.45 + 0.35 * a else 0.0) + 1.5 * a + 0.5 * rng.gauss(0, 1)
+        for a, b in zip(s0, s1)
+    ]
+    df = pl.DataFrame({"zeta": s0, "alpha": s1, "y": y})
+    report = onceover.profile(df, budget="deep", detectors=["discontinuities"])
+    step = next(
+        h
+        for h in report.select(target="y", type="step_discontinuity")
+        if h["evidence"][0]["metrics"]["kind"] == "diagonal"
+    )
+    assert step["subject"]["inputs"] == ["alpha", "zeta"]
+    m = step["evidence"][0]["metrics"]
+    assert m["axes"] == ["zeta", "alpha"]
+    b = m["boundary"]
+    assert b["coefficients"] == {"zeta": b["c1"], "alpha": b["c2"]}
+    assert step["specification"]["definition"]["axes"] == ["zeta", "alpha"]
+    coef = b["coefficients"]
+    side = [coef["zeta"] * a + coef["alpha"] * c > b["k"] for a, c in zip(s0, s1)]
+    above = [v for v, s in zip(y, side) if s]
+    below = [v for v, s in zip(y, side) if not s]
+    assert abs(sum(above) / len(above) - sum(below) / len(below)) > 1.0

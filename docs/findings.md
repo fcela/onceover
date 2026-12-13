@@ -1779,10 +1779,20 @@ axis scan covers them); at most one finding is reported per target
 and axis set; and when an axis step and a near-parallel diagonal step
 (within 25 degrees of the axis) type as the same jump at comparable
 strength, the axis step is reported unless the diagonal's |z| is at
-least 1.5x the axis step's. Evidence carries `kind`
-(`axis` or `diagonal`), `threshold` (original units for axis findings,
+least 1.5x the axis step's. The finding is directed: `subject.target`
+is the column whose level jumps and `subject.inputs` are the axis
+columns, so `report.select(target="y", type="step_discontinuity")`
+returns the jumps in `y`, and a jump in `x` along `y` is a separate
+statement with its own id. Evidence carries `kind`
+(`axis` or `diagonal`), `axes` (the axis columns in scan order),
+`threshold` (original units for axis findings,
 standardized for diagonal, with `direction_deg`), `jump`, `se`, `z`,
-`t_fit`, held-out `gain`, `type_ratio`, `type_gap_t`, and `type_z`. The
+`t_fit`, held-out `gain`, `type_ratio`, `type_gap_t`, and `type_z`.
+A diagonal finding also carries `boundary`: the line
+`c1 * axes[0] + c2 * axes[1] = k` in original units, with
+`coefficients` giving the same `c1` and `c2` keyed by column name.
+`subject.inputs` is sorted by name, so read the coefficients by name
+or through `axes`, never by position in `inputs`. The
 2026-11-02 battery measured this detector as the runtime outlier (0.43 s
 median marginal cost, +83.0 s of excess across 20 datasets), with the
 cost concentrated in the diagonal scan on wide tables. The diagonal
