@@ -1,6 +1,6 @@
 # Agent guide: profiling a table with onceover
 
-Reviewed for onceover 0.1.14.
+Reviewed for onceover 0.1.15.
 `onceover.capabilities()` lists detector purposes, requirements, and triggers.
 
 ## 1. Hand over what you know before the call
