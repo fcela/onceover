@@ -555,19 +555,25 @@ pub(crate) fn modal_diff(sorted_distinct: &[i64]) -> Option<i64> {
     if sorted_distinct.len() < 2 {
         return None;
     }
-    let mut counts: Vec<(i64, usize)> = Vec::new();
+    // Collect the steps, sort them, and count runs: O(n log n). A linear
+    // search over the distinct steps seen so far is quadratic when the
+    // axis is irregular (every step distinct).
+    let mut diffs: Vec<i64> = Vec::with_capacity(sorted_distinct.len() - 1);
     for w in sorted_distinct.windows(2) {
         // A span wider than the i64 microsecond range has no
         // representable step; report none rather than a wrapped
         // difference.
-        let diff = w[1].checked_sub(w[0])?;
-        match counts.iter_mut().find(|(d, _)| *d == diff) {
-            Some((_, c)) => *c += 1,
-            None => counts.push((diff, 1)),
+        diffs.push(w[1].checked_sub(w[0])?);
+    }
+    diffs.sort_unstable();
+    // Most frequent step; ties go to the smallest step.
+    let mut best: Option<(i64, usize)> = None;
+    for run in diffs.chunk_by(|a, b| a == b) {
+        if best.is_none_or(|(_, c)| run.len() > c) {
+            best = Some((run[0], run.len()));
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    counts.first().map(|c| c.0)
+    best.map(|b| b.0)
 }
 
 /// The modal step between consecutive distinct axis values, as a
@@ -1455,6 +1461,43 @@ mod tests {
         assert_eq!(
             modal_diff(&[0, MICROS_PER_DAY, 2 * MICROS_PER_DAY]),
             Some(MICROS_PER_DAY)
+        );
+    }
+
+    #[test]
+    fn modal_diff_breaks_ties_toward_the_smaller_step() {
+        // Steps 2, 3, 2, 3: both seen twice, so the smaller wins.
+        assert_eq!(modal_diff(&[0, 2, 5, 7, 10]), Some(2));
+    }
+
+    #[test]
+    fn modal_diff_is_fast_on_an_irregular_axis() {
+        // 200,000 event timestamps with pseudo-random gaps, so nearly
+        // every step is distinct, and a planted modal step of one
+        // minute on every third gap. Counting steps by linear search
+        // is quadratic here and took most of a profile's run time.
+        let minute = 60_000_000_i64;
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut t = 0_i64;
+        let mut axis = Vec::with_capacity(200_000);
+        for i in 0..200_000 {
+            axis.push(t);
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let gap = if i % 3 == 0 {
+                minute
+            } else {
+                1 + (state >> 33) as i64 % 1_000_000_000
+            };
+            t += gap;
+        }
+        let start = std::time::Instant::now();
+        assert_eq!(modal_diff(&axis), Some(minute));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "modal_diff took {:?} on 200,000 irregular steps",
+            start.elapsed()
         );
     }
 
