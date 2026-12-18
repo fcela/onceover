@@ -13,9 +13,9 @@ onceover.profile(df, target="y", hints={"time": "day", "entity": "id"})
 `hints`. A target engages five passes:
 `outcome_account`, `outcome_contrasts`, `target_shapes`, `leakage`,
 `model_failures`. `target_shapes` forms: step, curve, hinge, unordered
-labels. With no axis hint, only the target is screened for jumps.
+labels. With no axis hint, only the target is jump-screened.
 `event` names the positive target level.
-`entity` names the unit repeated across rows.
+`entity` names the repeated unit.
 
 **Meaning.** `gloss` maps columns or levels to meanings.
 `units` gives units; `labels` sets display names.
@@ -64,11 +64,11 @@ or `report.to_digest(4_000)`. Expand via `report.finding(id)`
 (`"f1"`, `"g1"`, or full id) or filter via
 `report.select(category=..., type=..., column=..., target=...)`.
 Findings carry `claim`, `subject`, `evidence[0]` (`metrics`, `basis`).
-`report.coverage` (dict by pass) states what ran, skipped, or capped;
-silence only speaks for work that ran.
+`report.coverage_summary()`: what ran, skipped, or capped;
+silence only speaks for work that ran (`report.coverage`: full dict).
 
-`report.verify(df)` recounts checkable findings; `report.rows(id, df)` returns supporting rows.
-`report.to_json(max_chars=..., compact=True)` returns compact JSON; `profile_many({...})` finds cross-table foreign keys.
+`report.verify(df)` recounts checkable findings; `report.rows(id, df)` gives supporting rows.
+`report.to_json(max_chars=..., compact=True)` gives compact JSON; `profile_many({...})` finds cross-table foreign keys.
 On-request slices: `partition_scagnostics` (also standalone; returns a `dict`), `distribution_slices`, `trajectory_slices` (grains in the `trajectory_entities` hint, `"sum"`/`"mean"` in `trajectory_aggregation`).
 `report.diff(other)` compares runs; `report.to_checks()` exports constraints; `report.to_html()` needs the `html` extra.
 

@@ -41,6 +41,25 @@ def _findings_frame_schema(*, with_detector: bool = False):
     return schema
 
 
+def _coverage_reason(detail) -> str:
+    """Short form of a coverage detail: its first clause, truncated."""
+    text = " ".join(str(detail or "").split())
+    if text.startswith("on-request detector"):
+        return "on-request, not in default set"
+    text = text.split(";", 1)[0].strip()
+    head, sep, _ = text.partition(": ")
+    if sep and head.lower() not in {
+        "skipped",
+        "capped",
+        "error",
+        "not applicable",
+    }:
+        text = head.strip()
+    if len(text) > 64:
+        text = text[:64].rsplit(" ", 1)[0].rstrip(",(") + "\u2026"
+    return text
+
+
 class ProfileReport:
     """Profiling results and evidence.
 
@@ -84,6 +103,49 @@ class ProfileReport:
     @property
     def coverage(self) -> dict:
         return self.data["coverage"]
+
+    def coverage_summary(self) -> str:
+        """Completeness check in a few lines, instead of the coverage dict.
+
+        The first line counts passes by status. Each following line
+        names every pass that did not run to completion (``error``,
+        ``capped``, ``skipped``, ``not_applicable``, or any other
+        status), grouped by a short form of its reason. Passes that
+        ran are counted, not named. The full per-pass detail stays
+        in ``coverage``.
+        """
+        coverage = self.coverage or {}
+        counts = {}
+        for entry in coverage.values():
+            status = entry.get("status") if isinstance(entry, dict) else None
+            status = status or "unknown"
+            counts[status] = counts.get(status, 0) + 1
+        exact = counts.pop("ran_exact", 0)
+        sampled = counts.pop("ran_sampled", 0)
+        order = ["error", "capped", "skipped", "not_applicable"]
+        statuses = [s for s in order if s in counts] + sorted(
+            s for s in counts if s not in order
+        )
+        head = f"{exact + sampled} ran ({exact} exact, {sampled} sampled)"
+        if statuses:
+            head += ", " + ", ".join(f"{counts[s]} {s}" for s in statuses)
+        lines = [head]
+        for status in statuses:
+            groups = {}
+            for name, entry in coverage.items():
+                if isinstance(entry, dict):
+                    entry_status = entry.get("status") or "unknown"
+                    detail = entry.get("detail")
+                else:
+                    entry_status, detail = "unknown", None
+                if entry_status == status:
+                    groups.setdefault(_coverage_reason(detail), []).append(name)
+            parts = [
+                f"{', '.join(names)} \u2014 {reason}" if reason else ", ".join(names)
+                for reason, names in groups.items()
+            ]
+            lines.append(f"{status}: {'; '.join(parts)}")
+        return "\n".join(lines)
 
     @property
     def groups(self) -> list:

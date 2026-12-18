@@ -33,7 +33,11 @@ fixture. The code prints the counts for the installed version.
 ## Read coverage alongside the headline
 
 `overview.headline` gives the table's shape and a short result summary.
-`coverage` records completed, sampled, capped, and skipped passes. The
+`coverage` records completed, sampled, capped, and skipped passes.
+`report.coverage_summary()` states that completeness check in a few
+lines: counts of the passes that ran, then every capped, skipped,
+not-applicable, or error pass grouped by a short form of its reason.
+The full per-pass detail stays in `report.coverage`. The
 experimental row_clusters detector is on request, not in the default
 set; the drift detector
 requires a declared time axis. A method absent from the findings may have
