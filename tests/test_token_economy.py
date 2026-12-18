@@ -1,5 +1,6 @@
 """Token economy features: short handles, compact digests, to_brief(),
-compact JSON, duplicate grain/PK suppression, and dirty-key prioritization."""
+coverage_summary(), compact JSON, duplicate grain/PK suppression, and
+dirty-key prioritization."""
 from __future__ import annotations
 
 import datetime as dt
@@ -132,3 +133,70 @@ def test_structured_code_entity_above_500_distinct_classified_as_identifier():
     )
     spec = onceover.infer_spec(df)
     assert spec["columns"]["account"]["role"] == "identifier"
+
+
+def _report_with_coverage(coverage):
+    report = onceover.ProfileReport.__new__(onceover.ProfileReport)
+    report._native = None
+    report._data = {"coverage": coverage}
+    return report
+
+
+def test_coverage_summary_names_only_passes_that_did_not_run():
+    report = _report_with_coverage(
+        {
+            "keys": {"status": "ran_exact", "detail": "1 key found"},
+            "dependence_screen": {
+                "status": "ran_sampled",
+                "detail": "66 of 66 pairs screened",
+            },
+            "functional_dependencies": {
+                "status": "capped",
+                "detail": "all 14 eligible columns screened; caps bound: "
+                "size-3 pool cap 12 bound for 9 targets",
+            },
+            "breaks": {
+                "status": "skipped",
+                "detail": "break scan not run: this frame has no time axis; "
+                "declare an axis to run it",
+            },
+            "drift": {
+                "status": "skipped",
+                "detail": 'on-request detector; not in the default set '
+                '\u2014 request it with detectors=["drift"]',
+            },
+            "pivot": {
+                "status": "skipped",
+                "detail": 'on-request detector; not in the default set '
+                '\u2014 request it with detectors=["pivot"]',
+            },
+            "expectations": {"status": "skipped", "detail": "no hints provided"},
+            "series": {
+                "status": "not_applicable",
+                "detail": "no date or datetime axis",
+            },
+        }
+    )
+    assert report.coverage_summary() == (
+        "2 ran (1 exact, 1 sampled), 1 capped, 4 skipped, 1 not_applicable\n"
+        "capped: functional_dependencies \u2014 all 14 eligible columns screened\n"
+        "skipped: breaks \u2014 break scan not run; "
+        "drift, pivot \u2014 on-request, not in default set; "
+        "expectations \u2014 no hints provided\n"
+        "not_applicable: series \u2014 no date or datetime axis"
+    )
+
+
+def test_coverage_summary_stays_compact_on_a_profiled_frame():
+    report = onceover.profile(_sample_frame())
+    summary = report.coverage_summary()
+    not_run = [
+        name
+        for name, entry in report.coverage.items()
+        if entry["status"] not in ("ran_exact", "ran_sampled")
+    ]
+    assert not_run, "expected skipped or capped passes on the sample frame"
+    for name in not_run:
+        assert name in summary
+    assert len(summary) < 1000
+    assert len(summary) * 10 < len(repr(report.coverage))
