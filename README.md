@@ -2,9 +2,9 @@
 
 ## TL;DR
 
-Latest change `45b3458` (2026-12-18), Merge pull request #486 from fcela/docs/guide-call-shapes: compared with `96a4ceb`, 0 total metrics better, 0 worse, 0 worse and accepted.
+Latest change `be38461` (2026-12-18), Merge pull request #490 from fcela/fix/489-coverage-summary: compared with `45b3458`, 0 total metrics better, 0 worse, 0 worse and accepted.
 
-| measure | latest (`45b3458`) | previous (`96a4ceb`) | first recorded (`1618886`) |
+| measure | latest (`be38461`) | previous (`45b3458`) | first recorded (`1618886`) |
 |---|---:|---:|---:|
 | Must-tier reference facts stated in the 4,000-character digest | 15 of 19 (unchanged) | 15 of 19 | 7 of 11 |
 | Must-tier reference facts stated in the 4,000-character digest, target mode | 17 of 19 (unchanged) | 17 of 19 | 7 of 11 |
@@ -22,7 +22,7 @@ Accepted regressions: none.
 
 Hard lines: none breached — no statement failed or errored in verification, and no must-tier reference fact was lost from the 4,000-character digest.
 
-63 change(s) recorded. Latest: `45b3458` (2026-12-18), onceover 0.1.15, seeds [0].
+64 change(s) recorded. Latest: `be38461` (2026-12-18), onceover 0.1.15, seeds [0].
 
 Each row is one change on main, newest first. A value is followed, in parentheses, by its movement against the change before it, with `better` or `worse` when the metric has a direction. Seconds are compared only between rows produced on the same platform.
 
@@ -40,6 +40,7 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-18 | `be38461` | Merge pull request #490 from fcela/fix/489-coverage-summary | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 13.238 |
 | 2026-12-18 | `45b3458` | Merge pull request #486 from fcela/docs/guide-call-shapes | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 9.718 (-0.173) |
 | 2026-12-14 | `96a4ceb` | Prepare onceover 0.1.15 | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 9.891 |
 | 2026-12-13 | `5933f9c` | Merge pull request #485 from fcela/perf/modal-diff-sort | 59 | 15 | 17 | 0 | 4 | 118 | 0 | 0 | 13.251 (+2.652, worse) |
@@ -104,9 +105,9 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 | 2026-11-15 | `ca275fd` | Merge pull request #323 from fcela/feat/317-gate-history-report | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 13.385 |
 | 2026-11-15 | `1618886` | Merge pull request #320 from fcela/fix/295-agent-token-economy | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 6.859 |
 
-## Latest change: `45b3458` Merge pull request #486 from fcela/docs/guide-call-shapes
+## Latest change: `be38461` Merge pull request #490 from fcela/fix/489-coverage-summary
 
-Compared with `96a4ceb`: 0 total metrics better, 0 worse, 0 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
+Compared with `45b3458`: 0 total metrics better, 0 worse, 0 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
 
 ### Better
 
@@ -124,7 +125,7 @@ None.
 
 Oldest on the left. A value in a column is followed by its movement against the column before it.
 
-| metric | reading | `d13f3c9` | `12e6c15` | `b725581` | `afe0a5b` | `27eaf2c` | `5933f9c` | `96a4ceb` | `45b3458` |
+| metric | reading | `12e6c15` | `b725581` | `afe0a5b` | `27eaf2c` | `5933f9c` | `96a4ceb` | `45b3458` | `be38461` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | planted.planted | information only | 76 | 76 | 76 | 76 | 76 | 76 | 76 | 76 |
 | planted.found_full | higher is better | 61 | 61 | 61 | 61 | 61 | 61 | 61 | 61 |
@@ -169,14 +170,14 @@ Oldest on the left. A value in a column is followed by its movement against the 
 | redundancy.long_decimals_default | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | redundancy.repeated_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | redundancy.finding_lines_target | information only | 183 | 183 | 183 | 183 | 183 | 183 | 183 | 183 |
-| redundancy.finding_permille_target | higher is better | 9581 | 9581 | 9581 | 9574 (-7, worse) | 9574 | 9574 | 9574 | 9574 |
+| redundancy.finding_permille_target | higher is better | 9581 | 9581 | 9574 (-7, worse) | 9574 | 9574 | 9574 | 9574 | 9574 |
 | redundancy.long_decimals_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.mismatch | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.error | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.ok | information only | 1090 | 1090 | 1090 | 1090 | 1090 | 1090 | 1090 | 1090 |
-| truth.not_checkable | information only | 1225 | 1225 | 1225 | 1226 (+1) | 1226 | 1226 | 1226 | 1226 |
-| cost.profile_seconds | lower is better | 9.652 (-0.332) | 8.32 | 9.851 | 9.743 (-0.108) | 10.599 | 13.251 (+2.652, worse) | 9.891 | 9.718 (-0.173) |
-| cost.json_chars | information only | 3576096 | 3576096 | 3576096 | 3583141 (+7045) | 3583141 | 3583141 | 3583141 | 3583141 |
+| truth.not_checkable | information only | 1225 | 1225 | 1226 (+1) | 1226 | 1226 | 1226 | 1226 | 1226 |
+| cost.profile_seconds | lower is better | 8.32 | 9.851 | 9.743 (-0.108) | 10.599 | 13.251 (+2.652, worse) | 9.891 | 9.718 (-0.173) | 13.238 |
+| cost.json_chars | information only | 3576096 | 3576096 | 3583141 (+7045) | 3583141 | 3583141 | 3583141 | 3583141 | 3583141 |
 | cost.findings | information only | 1038 | 1038 | 1038 | 1038 | 1038 | 1038 | 1038 | 1038 |
 | weighted.must_total | information only | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | weighted.must_4k | higher is better | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -192,33 +193,33 @@ Oldest on the left. A value in a column is followed by its movement against the 
 
 | dataset | kind | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.332 |
-| bank-marketing | tabular, mixed types | 3 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 1.711 |
-| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.104 |
-| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.69 |
-| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.29 |
-| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 2 | 0 | 0 | 0.393 |
-| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 30 | 0 | 0 | 0.142 |
-| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.593 |
-| congressional-voting | categorical votes | 1 | - | - | - | 1 | 14 | 0 | 0 | 0.045 |
-| adventureworks | sales orders | 0 | - | - | - | 3 | 33 | 0 | 0 | 1.674 |
-| nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.067 |
-| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.143 |
-| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.102 |
-| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.123 |
-| soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 23 | 0 | 0 | 0.204 |
-| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 24 | 0 | 0 | 0.187 |
-| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 32 | 0 | 0 | 0.395 |
+| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.82 |
+| bank-marketing | tabular, mixed types | 3 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 2.237 |
+| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.136 |
+| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.974 |
+| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.757 |
+| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 2 | 0 | 0 | 0.513 |
+| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 30 | 0 | 0 | 0.188 |
+| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.843 |
+| congressional-voting | categorical votes | 1 | - | - | - | 1 | 14 | 0 | 0 | 0.056 |
+| adventureworks | sales orders | 0 | - | - | - | 3 | 33 | 0 | 0 | 2.275 |
+| nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.095 |
+| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.619 |
+| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.139 |
+| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.155 |
+| soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 23 | 0 | 0 | 0.255 |
+| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 24 | 0 | 0 | 0.236 |
+| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 32 | 0 | 0 | 0.538 |
 | gse15258-expression (held out) | wide table, 86 samples x 5,006 columns | - | 1 | 1 | 0 | - | - | - | - | - |
-| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.141 |
-| planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.116 |
-| daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.025 |
-| dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.07 |
-| daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.016 |
-| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.024 |
-| messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.011 |
-| weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.036 |
-| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.028 |
+| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.195 |
+| planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.158 |
+| daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.037 |
+| dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.092 |
+| daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.022 |
+| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.033 |
+| messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.014 |
+| weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.045 |
+| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.037 |
 
 ## Held-out datasets
 
@@ -226,6 +227,7 @@ These datasets are scored and left out of the pass/fail comparison. A gain on th
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-18 | `be38461` | Merge pull request #490 from fcela/fix/489-coverage-summary | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 1.231 |
 | 2026-12-18 | `45b3458` | Merge pull request #486 from fcela/docs/guide-call-shapes | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 0.944 (-0.001) |
 | 2026-12-14 | `96a4ceb` | Prepare onceover 0.1.15 | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 0.945 |
 | 2026-12-13 | `5933f9c` | Merge pull request #485 from fcela/perf/modal-diff-sort | 9 | 5 | 4 | 0 | 9 | 87 | 0 | 0 | 1.269 (+0.287) |
