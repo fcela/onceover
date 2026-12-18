@@ -303,3 +303,22 @@ def test_week_axis_role_declaration_overrides_the_exclusion():
     assert "excluded as targets and predictors by frame role: week" not in detail
     assert report.data["columns"]["week"]["semantic_role"] == "measure"
     assert report.data["columns"]["week"]["semantic_role_evidence"] == "declared by hints.roles"
+
+
+def test_keyword_argument_inside_hints_names_where_it_belongs():
+    df = pl.DataFrame({"y": [float(i) for i in range(50)], "x": [i % 5 for i in range(50)]})
+    for call in (onceover.profile, onceover.infer_spec):
+        try:
+            call(df, hints={"target": "y", "time": "x"})
+        except ValueError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("target inside hints must be refused")
+        assert "`target` is a keyword argument, not a hint key" in message
+        assert "target=..." in message
+    try:
+        onceover.profile(df, hints={"budget": "quick"})
+    except ValueError as exc:
+        assert "`budget` is a keyword argument" in str(exc)
+    else:
+        raise AssertionError("budget inside hints must be refused")
