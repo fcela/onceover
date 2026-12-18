@@ -163,6 +163,24 @@ impl MultiTableReportPy {
     }
 }
 
+/// Keyword arguments of `profile()` that are not hint keys.
+const PROFILE_KEYWORDS: [&str; 14] = [
+    "target",
+    "budget",
+    "deadline_seconds",
+    "sample_rows",
+    "max_predictors",
+    "max_pairs",
+    "detectors",
+    "max_findings",
+    "max_rules",
+    "timing",
+    "source_row_cap",
+    "exact",
+    "sample_seed",
+    "spec",
+];
+
 /// Parse the hints JSON, accepting the pre-0.8 key names (`axis`, `ordinal`)
 /// as aliases for one release.
 fn parse_hints(text: &str) -> PyResult<onceover_report::ProfileHints> {
@@ -172,6 +190,17 @@ fn parse_hints(text: &str) -> PyResult<onceover_report::ProfileHints> {
         return Err(PyValueError::new_err(
             "invalid hints: expected an object keyed by hint name",
         ));
+    }
+    // A keyword argument written inside `hints` would otherwise fail with
+    // serde's "unknown field" list, which names the hint keys but never says
+    // where the argument belongs.
+    if let Some(obj) = value.as_object() {
+        if let Some(key) = PROFILE_KEYWORDS.iter().find(|k| obj.contains_key(**k)) {
+            return Err(PyValueError::new_err(format!(
+                "invalid hints: `{key}` is a keyword argument, not a hint key. \
+                 Pass it beside hints, as in profile(df, {key}=..., hints={{...}})"
+            )));
+        }
     }
     let mut deprecated_keys: Vec<String> = Vec::new();
     if let Some(obj) = value.as_object_mut() {

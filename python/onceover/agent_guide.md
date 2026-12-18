@@ -5,15 +5,20 @@ Reviewed for onceover 0.1.15.
 
 ## 1. Hand over what you know before the call
 
-`target="<column>"` names the response and engages five passes:
+```python
+onceover.profile(df, target="y", hints={"time": "day", "entity": "id"})
+```
+
+`target=` (a keyword argument) names the response; Hint keys go in
+`hints`. A target engages five passes:
 `outcome_account`, `outcome_contrasts`, `target_shapes`, `leakage`,
 `model_failures`. `target_shapes` forms: step, curve, hinge, unordered
-labels. Without an axis hint, jumps are screened in the target only.
+labels. With no axis hint, only the target is screened for jumps.
 `event` names the positive target level.
-`entity` names the unit that can repeat across rows.
+`entity` names the unit repeated across rows.
 
-**Meaning.** `gloss` maps columns or levels to their meanings.
-`units` names the units, and `labels` changes display names.
+**Meaning.** `gloss` maps columns or levels to meanings.
+`units` gives units; `labels` sets display names.
 `recorded_after` lists columns recorded after the outcome for the
 leakage screen. `purpose` and `questions` describe the task.
 Coverage records accepted and refused declarations.
@@ -45,12 +50,12 @@ Read `peer_group` in `misfits`/`entity_shifts`, and `population_shifts`.
 ## 2. The call and the budgets
 
 `profile(df)` accepts a Polars frame, LazyFrame, or file path.
-Lazy or file inputs above 200,000 rows are sampled by default.
-`exact=True` and `trajectory_slices` request a full read by default.
-`source` states the basis. Pass an edited spec via `spec=`.
+Lazy or file inputs above 200,000 rows are sampled; `exact=True`
+and `trajectory_slices` read in full by default.
+`source` states the basis. `spec=` takes an edited spec.
 
 Budgets: `quick` (summaries, integrity checks), `standard` (default set, capped), `deep` (wider search).
-`deadline_seconds=` bounds the run.
+`budget=` picks one; `deadline_seconds=` bounds the run.
 
 ## 3. Reading the answer
 
@@ -62,13 +67,13 @@ Findings carry `claim`, `subject`, `evidence[0]` (`metrics`, `basis`).
 `report.coverage` (dict by pass) states what ran, skipped, or capped;
 silence only speaks for work that ran.
 
-`report.verify(df)` recounts checkable findings; `report.rows(id, df)` extracts supporting rows.
+`report.verify(df)` recounts checkable findings; `report.rows(id, df)` returns supporting rows.
 `report.to_json(max_chars=..., compact=True)` returns compact JSON; `profile_many({...})` finds cross-table foreign keys.
-On-request slices: `partition_scagnostics` (standalone `partition_scagnostics(df)` returns a `dict`), `distribution_slices`, and `trajectory_slices` (with `trajectory_entities` grains and `trajectory_aggregation` `"sum"`/`"mean"`).
-`report.diff(other)` compares runs; `report.to_checks()` exports constraints; `report.to_html()` (`html` extra) renders HTML.
+On-request slices: `partition_scagnostics` (also standalone; returns a `dict`), `distribution_slices`, `trajectory_slices` (grains in the `trajectory_entities` hint, `"sum"`/`"mean"` in `trajectory_aggregation`).
+`report.diff(other)` compares runs; `report.to_checks()` exports constraints; `report.to_html()` needs the `html` extra.
 
 ## 4. Detector selection
 
-The default set runs 31 of 49 registered detectors; use `detectors=[...]` or `onceover.ALL_DETECTORS`. `entity_fingerprints` compares entity mixes by rows or weights along an axis.
+The default set runs 31 of 49 detectors; use `detectors=[...]` or `onceover.ALL_DETECTORS`. `entity_fingerprints` compares entity mixes by rows or weights along an axis.
 
-With `onceover[kumo]`, `KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `sensitivity`, `intervene`, `discover_causal_graph`, `discover_dgp_spec`, and `EpICLModel()` (epistemic/aleatoric split, joint covariance & sampling).
+With `onceover[kumo]`, `KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `sensitivity`, `intervene`, `discover_causal_graph`, `discover_dgp_spec`, and `EpICLModel()` (epistemic/aleatoric split, joint sampling).
