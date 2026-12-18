@@ -402,6 +402,65 @@ fn fmt_g3(v: f64) -> String {
     }
 }
 
+fn fmt_factor(v: f64) -> String {
+    let raw = format!("{v:.4}");
+    if raw.contains('.') {
+        raw.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        raw
+    }
+}
+
+/// Join-safety clause for one candidate record: rows vs distinct values
+/// on both sides, which side is unique, and the exact fan-out of the
+/// reverse join when the child side repeats keys.
+///
+/// The parent side is unique by construction (non-unique parents are
+/// never candidates), and every child key is contained in the parent,
+/// so joining parent -> child matches `child_distinct` parent rows and
+/// produces `child_nonnull_rows` rows: the factor and the extra row
+/// count are exact, not estimates. Joining child -> parent is a lookup
+/// against a unique key and cannot fan out. Null keys never join, so
+/// uniqueness and fan-out are judged on non-null rows; total rows are
+/// still stated, with the non-null count added when nulls are present.
+/// Records written before `parent_rows` existed render the parent side
+/// from its distinct count alone.
+fn candidate_join_clause(rec: &Value) -> String {
+    let get = |key: &str| rec.get(key).and_then(Value::as_u64);
+    let side = |label: &str, rows: Option<u64>, nonnull: Option<u64>, distinct: u64| {
+        let unique = nonnull.is_none_or(|n| n == distinct && distinct > 0);
+        let verdict = if unique { "unique" } else { "NOT unique" };
+        match (rows, nonnull) {
+            (Some(rows), Some(nonnull)) if nonnull < rows => {
+                format!("{label} {rows} rows ({nonnull} non-null)/{distinct} distinct {verdict}")
+            }
+            (Some(rows), _) => format!("{label} {rows} rows/{distinct} distinct {verdict}"),
+            (None, _) => format!("{label} {distinct} distinct {verdict}"),
+        }
+    };
+    let child_distinct = get("child_distinct").unwrap_or(0);
+    let child_nonnull = get("child_nonnull_rows").or_else(|| get("child_rows"));
+    let clause = format!(
+        "{}; {}",
+        side("child", get("child_rows"), child_nonnull, child_distinct),
+        side(
+            "parent",
+            get("parent_rows"),
+            get("parent_nonnull_rows"),
+            get("parent_distinct").unwrap_or(0),
+        ),
+    );
+    match child_nonnull {
+        Some(nonnull) if child_distinct > 0 && nonnull > child_distinct => format!(
+            "{clause}; WARNING: joining parent->child fans out x{} (+{} rows over {} matched parent rows)",
+            fmt_factor(nonnull as f64 / child_distinct as f64),
+            nonnull - child_distinct,
+            child_distinct,
+        ),
+        _ => format!("{clause}; no fan-out either way"),
+    }
+}
+
 /// Multi-table profiling report (candidate foreign keys and partial overlaps).
 #[derive(Clone, Debug)]
 pub struct MultiTableReport {
@@ -495,23 +554,23 @@ impl MultiTableReport {
         )];
         for rec in strong.iter().take(10) {
             lines.push(format!(
-                "- strong: {}.{} -> {}.{} (names agree; {} distinct values)",
+                "- strong: {}.{} -> {}.{} (names agree; {})",
                 rec["child_table"].as_str().unwrap_or(""),
                 rec["child_column"].as_str().unwrap_or(""),
                 rec["parent_table"].as_str().unwrap_or(""),
                 rec["parent_column"].as_str().unwrap_or(""),
-                rec["child_distinct"].as_u64().unwrap_or(0),
+                candidate_join_clause(rec),
             ));
         }
         for rec in weak.iter().take(10) {
             lines.push(format!(
-                "- lower-tier: {}.{} -> {}.{} (chance {}; {} distinct values)",
+                "- lower-tier: {}.{} -> {}.{} (chance {}; {})",
                 rec["child_table"].as_str().unwrap_or(""),
                 rec["child_column"].as_str().unwrap_or(""),
                 rec["parent_table"].as_str().unwrap_or(""),
                 rec["parent_column"].as_str().unwrap_or(""),
                 fmt_g3(rec["chance_score"].as_f64().unwrap_or(0.0)),
-                rec["child_distinct"].as_u64().unwrap_or(0),
+                candidate_join_clause(rec),
             ));
         }
         for rec in overlaps.iter().take(10) {
@@ -801,6 +860,9 @@ pub fn profile_many(
                     "child_rows": child.rows,
                     "child_nonnull_rows": child.nonnull_rows,
                     "child_null_rows": child.rows - child.nonnull_rows,
+                    "parent_rows": parent.rows,
+                    "parent_nonnull_rows": parent.nonnull_rows,
+                    "parent_null_rows": parent.rows - parent.nonnull_rows,
                     "tier": if agree { "strong" } else { "weak" },
                     "name_agreement": agree,
                     "containment": 1.0,
@@ -897,6 +959,9 @@ pub fn profile_many(
                     "child_rows": child.rows,
                     "child_nonnull_rows": child.nonnull_rows,
                     "child_null_rows": child.rows - child.nonnull_rows,
+                    "parent_rows": parent.rows,
+                    "parent_nonnull_rows": parent.nonnull_rows,
+                    "parent_null_rows": parent.rows - parent.nonnull_rows,
                     "containment": (shared as f64) / (child.distinct_count as f64),
                     "shared_distinct": shared,
                     "orphan_distinct": orphan_distinct,

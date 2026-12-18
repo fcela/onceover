@@ -333,3 +333,67 @@ def test_budgeted_json_is_valid_or_raises():
     view = json.loads(text)
     assert view["truncation"]["omitted_candidate_records"] > 0
     assert len(view["candidates"]) == 10
+
+
+def test_digest_warns_about_join_fan_out_from_duplicated_child_keys():
+    # Issue #492 reproduction: customers repeats 200 of its 5,000 ids,
+    # so it cannot be the unique parent; the candidate runs
+    # customers -> orders and joining orders back to customers fans
+    # 5,000 rows out to 5,200. The digest must say so.
+    customers = pl.DataFrame({
+        "customer_id": list(range(5000)) + list(range(200)),
+        "segment": ["a"] * 5200,
+    })
+    orders = pl.DataFrame({
+        "customer_id": list(range(5000)),
+        "orders": [1] * 5000,
+    })
+    report = profile_many({"customers": customers, "orders": orders})
+    record = candidate(report, "customers", "customer_id", "orders", "customer_id")
+    assert record is not None
+    assert record["tier"] == "strong"
+    assert record["child_rows"] == 5200
+    assert record["child_distinct"] == 5000
+    assert record["parent_rows"] == 5000
+    assert record["parent_nonnull_rows"] == 5000
+    assert record["parent_null_rows"] == 0
+    assert record["parent_distinct"] == 5000
+    digest = report.to_digest()
+    assert "child 5200 rows/5000 distinct NOT unique" in digest
+    assert "parent 5000 rows/5000 distinct unique" in digest
+    assert "WARNING: joining parent->child fans out x1.04" in digest
+    assert "+200 rows over 5000 matched parent rows" in digest
+    # The stated fan-out is the actual join result.
+    assert orders.join(customers, on="customer_id").height == 5200
+
+
+def test_digest_states_no_fan_out_for_unique_child():
+    report = profile_many(_customers_orders())
+    digest = report.to_digest()
+    assert "child 4 rows/3 distinct NOT unique" in digest
+    assert "parent 3 rows/3 distinct unique" in digest
+    assert "fans out x1.3333 (+1 rows over 3 matched parent rows)" in digest
+
+    parent = pl.DataFrame({"id": [1, 2, 3, 4]})
+    child = pl.DataFrame({"id": [1, 2, 3]})
+    report = profile_many({"parent": parent, "child": child})
+    digest = report.to_digest()
+    assert "child 3 rows/3 distinct unique" in digest
+    assert "parent 4 rows/4 distinct unique" in digest
+    assert "no fan-out either way" in digest
+    assert "WARNING" not in digest
+
+
+def test_digest_fan_out_ignores_null_child_keys():
+    # Null keys never join: uniqueness and fan-out are judged on
+    # non-null rows, with the nulls stated rather than hidden.
+    parent = pl.DataFrame({"id": [1, 2, 3]})
+    child = pl.DataFrame({"id": [1, 1, 2, 3, None, None]})
+    report = profile_many({"parent": parent, "child": child})
+    record = candidate(report, "child", "id", "parent", "id")
+    assert record is not None
+    assert record["child_rows"] == 6
+    assert record["child_nonnull_rows"] == 4
+    digest = report.to_digest()
+    assert "child 6 rows (4 non-null)/3 distinct NOT unique" in digest
+    assert "fans out x1.3333 (+1 rows over 3 matched parent rows)" in digest
