@@ -78,7 +78,11 @@ each with a chance score — how easily the containment happens by
 accident. Dense integer ranges contain each other by construction,
 so a lower-tier integer candidate with a score near 1 says the
 values alone carry no evidence either way; a score near 0 says
-chance cannot explain the containment. Partial containment into a
+chance cannot explain the containment. Each candidate line in the
+digest states rows vs distinct values and uniqueness on both sides:
+the parent is unique by construction, so a child that repeats keys
+is many-to-one in the stated direction and joining parent -> child
+fans out by the stated factor and extra row count. Partial containment into a
 unique parent is reported as an overlap with exact orphan-row
 counts (nulls are never orphans). The result is a
 `MultiTableReport` — `candidates`, `overlaps`, `coverage`,
