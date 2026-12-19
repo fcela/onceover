@@ -699,8 +699,22 @@ fn run_missingness(state: &mut RunState<'_>, table: &TypedTable, prep: &Prepared
             .copied()
             .filter(|i| !prep.basis.indicators.iter().any(|(f, _)| f == i))
             .collect();
-        let (mut f, detail) =
+        let (mut f, mut detail) =
             onceover_mines::profile_missingness(table, &explainers, axis, indicator_cap);
+        // A delayed binary target extracted before its latest rows
+        // were followed for the full window (issue #509).
+        let time_column = state
+            .cfg
+            .hints
+            .as_ref()
+            .and_then(|h| h.time.as_deref())
+            .or(prep.frame.axis_name.as_deref());
+        if let (Some(target), Some(time)) = (state.cfg.target.as_deref(), time_column) {
+            let (finding, clause) = onceover_mines::incomplete_followup(table, target, time);
+            detail.push_str("; ");
+            detail.push_str(&clause);
+            f.extend(finding);
+        }
         state.stamp("missingness", PassInfo::ran(detail));
         state.findings.append(&mut f);
     }
@@ -827,6 +841,53 @@ fn run_digits_and_dates(state: &mut RunState<'_>, table: &TypedTable, ttable: &T
     if !state.check_deadline("digit_fingerprints") && state.enabled("digit_fingerprints") {
         let (dig, cov) = onceover_deps::digit_fingerprints(table);
         state.stamp("digit_fingerprints", PassInfo::ran(cov));
+        // On a narrow integer column, heaps at a few round values
+        // (10 and 20 cigarettes) are also what a coarse histogram
+        // reads as two modes. One phenomenon, one finding: a
+        // two-modes statement whose both modes sit within half a unit
+        // of one of the column's three largest heaps is dropped
+        // (issue #503). Modes away from the heaps (cloud cover near 1
+        // and 90) are a separate fact and stay.
+        let heaps: Vec<(String, f64, Vec<f64>)> = dig
+            .iter()
+            .filter_map(|f| {
+                let e = f.evidence.first()?;
+                if e.method.algorithm != "local_heaping_scan" {
+                    return None;
+                }
+                let unit = e.metrics.get("unit")?.as_f64()?;
+                let points = e
+                    .metrics
+                    .get("heap_points")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|p| p.get("value").and_then(|v| v.as_f64()))
+                    .collect();
+                Some((f.subject.columns.first()?.clone(), unit, points))
+            })
+            .collect();
+        if !heaps.is_empty() {
+            state.findings.retain(|f| {
+                let Some(e) = f.evidence.first() else {
+                    return true;
+                };
+                if e.metrics.get("kind").and_then(|k| k.as_str()) != Some("two_modes") {
+                    return true;
+                }
+                let mode = |k: &str| e.metrics.get(k).and_then(|v| v.as_f64());
+                let (Some(lower), Some(upper), Some(col)) = (
+                    mode("lower_mode"),
+                    mode("upper_mode"),
+                    f.subject.columns.first(),
+                ) else {
+                    return true;
+                };
+                !heaps.iter().any(|(c, unit, points)| {
+                    let near = |m: f64| points.iter().any(|p| (p - m).abs() <= unit / 2.0);
+                    c == col && near(lower) && near(upper)
+                })
+            });
+        }
         state.findings.extend(dig);
     }
     if !state.check_deadline("date_gaps") && state.enabled("date_gaps") {
