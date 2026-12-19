@@ -11,6 +11,8 @@ difference >= 0.10, each at least 3 times its standard error, with
 at least 10 rows and 10 known values on each side.
 """
 
+import random
+
 import polars as pl
 
 import onceover
@@ -164,3 +166,58 @@ def test_group_column_itself_is_never_contrasted():
     )
     for f in _contrast(report):
         assert f["evidence"][0]["metrics"]["column"] != "region"
+
+
+def _arms_by_region(effect_region: int | None, seed: int = 11) -> pl.DataFrame:
+    """40 regions of 150 to 300 rows, half treated at random. The
+    outcome is 50 plus noise (sd 10); treatment adds 8 in
+    `effect_region` only, so the pooled effect is about 0.2."""
+    rng = random.Random(seed)
+    region, treated, outcome = [], [], []
+    for reg in range(40):
+        for _ in range(rng.randint(150, 300)):
+            t = rng.randint(0, 1)
+            lift = 8.0 if reg == effect_region and t else 0.0
+            region.append(reg)
+            treated.append(t)
+            outcome.append(round(50.0 + lift + rng.gauss(0.0, 10.0), 2))
+    return pl.DataFrame({"region": region, "treated": treated, "outcome": outcome})
+
+
+def _interactions(report) -> list[dict]:
+    return [
+        f
+        for f in _contrast(report)
+        if f["evidence"][0]["metrics"]["kind"] == "interaction"
+    ]
+
+
+def test_contrast_concentrated_in_one_level_is_reported():
+    # Issue #501: the pooled treated-vs-rest difference is near zero
+    # and clears no bar, but the whole effect sits in one region.
+    report = onceover.profile(
+        _arms_by_region(17),
+        target="outcome",
+        hints={"contrast": {"column": "treated", "value": 1}},
+    )
+    hits = _interactions(report)
+    assert len(hits) == 1, [f["claim"] for f in report.findings]
+    m = hits[0]["evidence"][0]["metrics"]
+    assert m["grouping_column"] == "region"
+    assert m["level"] == "17"
+    assert m["column"] == "outcome"
+    assert m["level_difference"] > 3.0
+    assert abs(m["other_difference"]) < 1.0
+    assert abs(m["z"]) >= m["bar"]
+    assert m["levels_tested"] == 40
+    assert "varies by region" in report.to_digest(8000)
+
+
+def test_uniform_contrast_reports_no_interaction():
+    for seed in range(5):
+        report = onceover.profile(
+            _arms_by_region(None, seed),
+            target="outcome",
+            hints={"contrast": {"column": "treated", "value": 1}},
+        )
+        assert _interactions(report) == [], [f["claim"] for f in report.findings]
