@@ -21,6 +21,7 @@ pub mod expectations;
 pub mod fingerprints;
 mod fingerprints_drift;
 mod fingerprints_peers;
+pub mod followup;
 pub mod gbm;
 pub mod hotspots;
 pub mod hstat;
@@ -70,6 +71,7 @@ pub use dtable::{decision_tables, DtableConfig};
 pub use encode::{encode, EncodeConfig, EncodedMatrix};
 pub use fingerprints::{entity_fingerprints, FingerprintInput};
 pub use fingerprints_drift::FingerprintPeriods;
+pub use followup::incomplete_followup;
 pub use gbm::{
     screen as screen_predictability, screen_missing_indicator, IndicatorScreen, ModelBasis,
     ScreenConfig, ScreenOutcome, TargetResult,

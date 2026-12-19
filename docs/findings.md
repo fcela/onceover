@@ -63,7 +63,7 @@ path.
 <!-- generated:taxonomy-index -->
 | Category | Types |
 |---|---|
-| `missingness` | `missing_values`, `sentinel_values`, `predictable_missingness` |
+| `missingness` | `missing_values`, `sentinel_values`, `predictable_missingness`, `incomplete_followup` |
 | `concentration` | `value_concentration`, `modal_share`, `spike_cells`, `hotspot`, `concentration_over_time`, `outlier_entity`, `entity_specialists`, `outcome_distribution` |
 | `column_roles` | `categorical_role`, `identifier_role`, `long_format`, `duplicate_encoding` |
 | `uniqueness` | `uniqueness` |
@@ -80,7 +80,7 @@ path.
 
 | Category | Type or required definition | Meaning |
 |---|---|---|
-| `missingness` | Missing counts and scope in evidence | Missing observations within recorded rows: a statement for each column missing on at least 1% of rows, with the pattern behind it when one clears a Bonferroni bar (a grouping level, a numeric threshold, or a point on the time axis, from `pattern`, `pattern_column` and the rate metrics in the evidence), and blocks of columns missing on the same rows (`pattern`: `co_missing`), from the `missingness` detector; also, from the same detector, a statement when a column's missingness is predictable from the other columns (`predictable_missingness`): a gradient-boosting model of the column's missingness indicator, stated when its holdout AUC reaches 0.65, with the driver columns and their gain shares in the evidence; also sentinel values standing in for missing data — one implausible value repeated in a narrow row window (the `sentinels` detector; value, count, window, and the column mean with and without it in the evidence) |
+| `missingness` | Missing counts and scope in evidence | Missing observations within recorded rows: a statement for each column missing on at least 1% of rows, with the pattern behind it when one clears a Bonferroni bar (a grouping level, a numeric threshold, or a point on the time axis, from `pattern`, `pattern_column` and the rate metrics in the evidence), and blocks of columns missing on the same rows (`pattern`: `co_missing`), from the `missingness` detector; also, from the same detector, a statement when a column's missingness is predictable from the other columns (`predictable_missingness`): a gradient-boosting model of the column's missingness indicator, stated when its holdout AUC reaches 0.65, with the driver columns and their gain shares in the evidence; also, from the same detector with a target and a time axis, a statement that a delayed binary target is not yet fully observed for the latest rows (type `incomplete_followup`; below, "Incomplete follow-up"); also sentinel values standing in for missing data — one implausible value repeated in a narrow row window (the `sentinels` detector; value, count, window, and the column mean with and without it in the evidence) |
 | `concentration` | Distinct counts, dominant shares, concentration measures | Concentration of a value distribution, including constants; also hotspots — cells of a 2–3 column combination holding far more rows than the marginals predict under independence (the `hotspots` detector; observed vs expected rows, ratio, and the multiplicity bar in the evidence); with weights declared through the `weights` hint, also cells whose rows carry a share of a declared weight far above their share of rows (the same detector; the weight's name, both shares, the share ratio, the weight-margin expectation for decomposition, and the multiplicity bar over cells × weights in the evidence); also two panel readings from the `series` detector's panel scan, on an entity × time grain (the frame model's grain factor, or an identifier- or dimension-role column, crossed with the time axis), which the whole-column readings cannot make because they pool the periods and never aggregate to the entity: type `concentration_over_time` with form `per_period_top_share`, for the share of each period's total of a measure held by the top group of entities (the largest ceil(1% of the entities), at least one), counting only periods in which at least half of the entities are active — a period one entity occupies alone has a top share of 100% by construction — stated when the median period's share is at least 30%, or when the mean share over the last third of periods exceeds the first third by at least 10 share points and reaches at least 20% — the claim gives the shares, the equal-split share for scale, and the largest entities of the last period; type `outlier_entity` with form `entity_total_tail`, for entities whose total of a measure over all periods is at least 10 times the typical entity's total (the median, or the upper quartile when the median is zero) and above the upper quartile plus three interquartile ranges — the claim names the entities with their totals, multiples, and shares. Both need at least 20 entities; shares need a non-negative measure with a positive total, and two-valued measures are flags, not volumes, and are not examined; also two readings from the on-request `row_clusters` pass, over the clusters of its greedy partition of the rows: type `modal_share`, for a column holding one exact value (a level, for a categorical column) on at least 90% of a cluster's non-null rows, the cluster holding at least 30 non-null observations of the column — the claim gives the value, its count and share of the cluster, and the cluster's row range, and clusters degenerate on the same column are stated in the one claim, with each cluster's value and share in the evidence; type `spike_cells`, for individual cells of a column whose log predictive density under their cluster falls more than 10 nats below the column's median log predictive density — leave-one-out under the cell's own cluster, with cells of a cluster under 30 rows scored under the largest cluster instead — at most 20 cells per column, each cell's row, value, and log predictive density in the evidence. Both carry the partition's qualification in the claim: a greedy deterministic partition whose scores are marginal-likelihood values, not posterior probabilities |
 | `column_roles` | `specification.definition.role` | Suggested interpretation of a column, supported by observations |
 | `column_roles` | Type `long_format`; `specification.definition` names `index`, `attribute`, and `measure` | The frame is in long format; pivoting on the attribute gives one column per level. At standard and deep budgets the wide form is profiled too and its findings are merged into the same report, tagged `source_form` in their evidence (coverage entry `pivot_profile`) |
@@ -385,6 +385,7 @@ Facets by finding type (a dash is an absent `quality_dimension`):
 |---|---|---|---|---|---|---|---|
 | `missing_values`, `sentinel_values` | `column` | `distribution` | `exact` | `unconditional` | `atemporal` | `completeness` | `deviation` |
 | `predictable_missingness` | `column` | `distribution` | `model_based` | `unconditional` | `atemporal` | `completeness` | `regularity` |
+| `incomplete_followup` | `columns` | `distribution` | `model_based` | `segment_conditioned` | `ordered` | `completeness` | `deviation` |
 | `value_concentration`, `modal_share`, `spike_cells`, `outcome_distribution` | `column` | `distribution` | `exact` | `unconditional` | `atemporal` | — | `regularity` |
 | `hotspot` | `columns` | `distribution` | `approximate` | `unconditional` | `atemporal` | — | `regularity` |
 | `categorical_role`, `identifier_role` | `column` | `role` | `inferred` | `unconditional` | `atemporal` | — | `regularity` |
@@ -980,6 +981,50 @@ the size of the Benjamini–Hochberg family, and how many
 findings were reported. The detector is in the default set:
 its scans are exact quantile work in the same cost class as
 the other exact passes, and it runs at every budget.
+
+### Incomplete follow-up
+
+A binary outcome that is recorded some time after the row's own
+time, such as a conversion after a click, is often extracted
+before the latest rows have had the time to show it. Their
+observed rate then falls toward the extract date with no change
+in the true rate, and any rate or contrast that compares those
+rows with earlier ones reports the shortfall as a difference. An
+incomplete follow-up finding (`missingness` category, type
+`incomplete_followup`) states this. The `missingness` detector
+checks for it when a target is designated and the frame has a
+time axis (declared by `hints.time` or detected).
+
+The check needs three things. The target is a two-valued flag.
+Another column of the same kind as the time axis (numeric, or a
+date or datetime read in days) is present on the rows where the
+target is true and absent where it is false, with at least 99%
+agreement, and on at least 99% of the rows where it is present it
+is not earlier than the time axis; it is read as the time the
+outcome was recorded, and its difference from the time axis as
+the delay. The delay window is the 99th percentile of the
+delays, the extract is the latest event time, and the rows with
+a time-axis value later than the extract minus the window are
+the rows not yet followed for the full window.
+
+The rows at or before that cutoff give the outcome rate and the
+delay distribution. For each later row, the share of outcomes
+already visible should be the delay distribution's value at the
+row's age (the extract minus its time-axis value), which gives
+an expected count for the later rows. The statement is made when
+the delay distribution predicts a shortfall of at least 10% for
+the later rows and their observed count is at least 4 binomial
+standard errors below the earlier rate. It gives the window, the
+extract, the cutoff, the earlier and later rates, and the rate
+the delays predict, and says whether the observed rate matches
+that prediction (within 3 standard errors) or falls further
+below it, in which case part of the drop is not explained by
+follow-up. The evidence carries `event_column`, `delay_window`,
+`extract`, `cutoff`, `mature_rate`, `recent_rate`,
+`expected_recent_rate`, `predicted_shortfall`, `drop_z` and
+`fit_z`. The coverage entry of the `missingness` detector states
+the check's outcome on every run that has a target and a time
+axis, including when no event-time column was found.
 
 ### The designated outcome
 
