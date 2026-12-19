@@ -310,3 +310,28 @@ def test_first_value_of_a_declining_count_stays_quiet():
     assert sum(1 for v in vals if v == 1) / len(vals) > 0.25
     report = onceover.profile(pl.DataFrame({"contacts": vals}))
     assert _hits(report, "contacts") == []
+
+
+def test_code_far_below_a_heavy_lower_edge_fires():
+    # The gate's planted sentinel on cloud cover: -999 on 4% of rows,
+    # below a 0..100 column whose lowest values are its most common.
+    # The pile is set apart from them, so their trend does not apply.
+    rng = random.Random(23)
+    vals = []
+    for _ in range(5000):
+        u = rng.random()
+        vals.append(0 if u < 0.3 else 1 if u < 0.45 else rng.randrange(2, 101))
+    for i in rng.sample(range(5000), 200):
+        vals[i] = -999
+    hits = _hits(onceover.profile(pl.DataFrame({"clouds_all": vals})), "clouds_all")
+    assert any(_payload(h)["value"] == -999 for h in hits)
+
+
+def test_top_code_above_sparse_neighbours_fires():
+    # Adult census hours_per_week: 99 on 137 rows, 98 on 14, 97 on 3.
+    # The ratio of two small neighbour counts is noise, not a trend.
+    rng = random.Random(29)
+    vals = [min(max(int(rng.gauss(40, 12)), 1), 96) for _ in range(20000)]
+    vals += [97] * 3 + [98] * 14 + [99] * 137
+    hits = _hits(onceover.profile(pl.DataFrame({"hours_per_week": vals})), "hours_per_week")
+    assert any(_payload(h)["value"] == 99 for h in hits)

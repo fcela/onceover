@@ -70,6 +70,11 @@ const DOMINANCE: f64 = 4.0;
 /// distinct values just inside the support) and, per side, for an
 /// interior candidate's baseline.
 const NEIGHBOURS: usize = 10;
+/// The trend check applies to a boundary pile whose gap to the
+/// nearest value is at most this many times the gap between the two
+/// nearest values.
+const TREND_GAP: f64 = 1.5;
+const TREND_MIN_COUNT: usize = 30;
 /// Minimum distinct values on the evaluated support (and, for
 /// interior candidates, on the nonzero support).
 const MIN_DISTINCT: usize = 20;
@@ -424,14 +429,27 @@ fn boundary_mass_column(table: &TypedTable, i: usize, col: &TypedCol) -> Vec<Fin
         // boundary (1 contact: 17544 rows, 2: 12505, 3: 5521) beats
         // the median of its thin far neighbours without breaking its
         // own trend. The pile must also dominate the count the two
-        // nearest values extrapolate to at the boundary.
-        let (n1, n2) = if kind == "maximum" {
-            (support[idx - 1].1, support[idx - 2].1)
+        // nearest values extrapolate to at the boundary. A pile set
+        // apart from them by a wider gap than the one between them
+        // (a -999 code below 0..100) does not continue their trend,
+        // so the check applies only to a pile on their grid.
+        let ((v1, n1), (v2, n2)) = if kind == "maximum" {
+            (support[idx - 1], support[idx - 2])
         } else {
-            (support[idx + 1].1, support[idx + 2].1)
+            (support[idx + 1], support[idx + 2])
         };
-        let trend = n1 as f64 * (n1 as f64 / n2.max(1) as f64).max(1.0);
-        if (c as f64) < DOMINANCE * trend {
+        let on_grid = (v - v1).abs() <= TREND_GAP * (v1 - v2).abs();
+        // The ratio of two small counts is noise (hours per week: 98
+        // on 14 rows, 97 on 3), so the slope is used only when the
+        // second value is counted TREND_MIN_COUNT times; otherwise the
+        // pile is compared with its nearest value alone.
+        let slope = if n2 >= TREND_MIN_COUNT {
+            (n1 as f64 / n2 as f64).max(1.0)
+        } else {
+            1.0
+        };
+        let trend = n1 as f64 * slope;
+        if on_grid && (c as f64) < DOMINANCE * trend {
             continue;
         }
         if v == 0.0 {
