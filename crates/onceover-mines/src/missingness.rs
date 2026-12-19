@@ -197,6 +197,7 @@ fn search_pattern(
     sample: &[u32],
     conditions: &Conditions,
     bar: f64,
+    exclude: Option<usize>,
 ) -> Option<GapPattern> {
     let mut best: Option<(f64, GapPattern)> = None;
     let mut consider = |compare: Compare, pattern: GapPattern| {
@@ -213,7 +214,7 @@ fn search_pattern(
     };
 
     for (c, coded) in &conditions.coded {
-        if *c == target {
+        if *c == target || exclude == Some(*c) {
             continue;
         }
         let k = coded.labels.len();
@@ -248,7 +249,7 @@ fn search_pattern(
     }
 
     for (c, values, cuts) in &conditions.numeric {
-        if *c == target {
+        if *c == target || exclude == Some(*c) {
             continue;
         }
         for &cut in cuts {
@@ -545,6 +546,44 @@ fn pattern_clause(
     (clause, metrics)
 }
 
+/// The column of a level or threshold pattern that marks the missing
+/// rows exactly: every row on its side is missing and no other row is.
+fn exact_column(pattern: &GapPattern) -> Option<usize> {
+    let (column, compare) = match pattern {
+        GapPattern::Level {
+            column, compare, ..
+        }
+        | GapPattern::Threshold {
+            column, compare, ..
+        } => (*column, compare),
+        GapPattern::Onset { .. } => return None,
+    };
+    (compare.in_missing == compare.in_rows && compare.out_missing == 0).then_some(column)
+}
+
+/// States the pattern found without an exact marker column, after the
+/// marker's own clause, with its evidence under `secondary_*` keys.
+fn push_secondary(
+    table: &TypedTable,
+    axis: Option<&MissingnessAxis>,
+    pattern: &GapPattern,
+    secondary: &Option<GapPattern>,
+    claim: &mut String,
+    metrics: &mut BTreeMap<String, Value>,
+) {
+    let (Some(marker), Some(next)) = (exact_column(pattern), secondary) else {
+        return;
+    };
+    let (clause, more) = pattern_clause(table, axis, next);
+    claim.push_str(&format!(
+        "; apart from {}, which marks the missing rows exactly, the rate is {}",
+        table.names[marker], clause
+    ));
+    for (k, v) in more {
+        metrics.insert(format!("secondary_{k}"), v);
+    }
+}
+
 /// Sets of columns whose gaps coincide, by union-find over qualifying pairs.
 fn co_missing_blocks(table: &TypedTable, columns: &[usize], counts: &[usize]) -> Vec<Vec<usize>> {
     let words = table.n.div_ceil(64);
@@ -689,18 +728,30 @@ pub fn profile_missingness_with(
     // P(|Z| > z) <= 2 exp(-z^2 / 2): a conservative Bonferroni bar.
     let bar = 2.0 * (2.0 * family / FAMILY_ALPHA).ln();
 
-    let found: Vec<Option<GapPattern>> = targets
+    let found: Vec<Option<(GapPattern, Option<GapPattern>)>> = targets
         .par_iter()
         .map(|&t| {
             let miss: Vec<bool> = sample
                 .iter()
                 .map(|&r| is_missing(&table.cols[t], r as usize))
                 .collect();
-            let candidate = search_pattern(t, &miss, &sample, &conditions, bar)?;
-            verify(table, t, axis.as_ref(), &sample, &miss, candidate)
+            let candidate = search_pattern(t, &miss, &sample, &conditions, bar, None)?;
+            let pattern = verify(table, t, axis.as_ref(), &sample, &miss, candidate)?;
+            // A column that marks the missing rows exactly (a
+            // `responded` flag beside the outcome it flags) restates
+            // the gap rather than explaining it, and its pattern hides
+            // every other one. The search runs once more without it,
+            // so a pattern across other columns (missing on 31% of the
+            // control arm against 15% of the treated) is stated too
+            // (issue #506).
+            let secondary = exact_column(&pattern).and_then(|c| {
+                let next = search_pattern(t, &miss, &sample, &conditions, bar, Some(c))?;
+                verify(table, t, axis.as_ref(), &sample, &miss, next)
+            });
+            Some((pattern, secondary))
         })
         .collect();
-    let patterns: BTreeMap<usize, GapPattern> = targets
+    let patterns: BTreeMap<usize, (GapPattern, Option<GapPattern>)> = targets
         .iter()
         .zip(found)
         .filter_map(|(&t, p)| p.map(|p| (t, p)))
@@ -745,11 +796,19 @@ pub fn profile_missingness_with(
             group_int(any)
         );
         let shared_pattern = members.iter().find_map(|c| patterns.get(c));
-        if let Some(pattern) = shared_pattern {
+        if let Some((pattern, secondary)) = shared_pattern {
             let (clause, more) = pattern_clause(table, axis.as_ref(), pattern);
             claim.push_str("; ");
             claim.push_str(&clause);
             metrics.extend(more);
+            push_secondary(
+                table,
+                axis.as_ref(),
+                pattern,
+                secondary,
+                &mut claim,
+                &mut metrics,
+            );
         }
         metrics.extend([
             ("n".to_string(), json!(n)),
@@ -796,11 +855,19 @@ pub fn profile_missingness_with(
             pct(rate)
         );
         let mut score = 0.4 + 0.35 * (rate / 0.5).min(1.0).sqrt();
-        if let Some(pattern) = patterns.get(&t) {
+        if let Some((pattern, secondary)) = patterns.get(&t) {
             let (clause, more) = pattern_clause(table, axis.as_ref(), pattern);
             claim.push_str("; ");
             claim.push_str(&clause);
             metrics.extend(more);
+            push_secondary(
+                table,
+                axis.as_ref(),
+                pattern,
+                secondary,
+                &mut claim,
+                &mut metrics,
+            );
             score += 0.15;
             if let GapPattern::Level { column, .. } = pattern {
                 if let Some(levels) = level_rates(table, t, *column) {
