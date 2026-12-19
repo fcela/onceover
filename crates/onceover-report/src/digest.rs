@@ -370,15 +370,24 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
             k
         };
         // A statement about rows or about the whole frame (duplicate
-        // rows over the compared columns, a long-format layout) is not
+        // rows over the compared columns, or the support-saturation
+        // statement that replaces them, a long-format layout) is not
         // a relation among its columns. On a narrow frame its column
         // set equals that of a relation (two columns: the duplicate
         // rows and the contrast between them), and sharing the fact
         // key would let one hide the other.
-        if let Some(scope @ ("rows" | "frame")) =
-            f.get("facets").and_then(|fc| str_field(fc, "scope"))
-        {
+        let scope = f.get("facets").and_then(|fc| str_field(fc, "scope"));
+        let row_duplicates = f
+            .get("evidence")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|e| e.get("method"))
+            .and_then(|m| str_field(m, "detector"))
+            == Some("row_duplicates");
+        if let Some(scope @ ("rows" | "frame")) = scope {
             key.insert(0, format!("scope:{scope}"));
+        } else if row_duplicates {
+            key.insert(0, "scope:rows".to_string());
         }
         if str_field(f, "type") == Some("outcome_contrast") {
             if let Some(first_ev) = f

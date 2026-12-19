@@ -215,3 +215,24 @@ def test_diff_rejects_a_dataframe_with_a_type_error():
     src, tgt = _two_populations()
     with pytest.raises(TypeError, match="profile reports"):
         onceover.profile(src).diff(tgt)
+
+
+def test_support_saturation_statement_does_not_hide_a_relation():
+    # Issue #500's data: two low-cardinality columns realising all 10
+    # combinations. The repeats are stated as a support-saturation
+    # statement over both columns, which is about rows, not about how
+    # the columns relate, and must not hide the association.
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(7)
+    n = 4000
+    program = rng.integers(0, 2, n)
+    latent = np.where(
+        program == 0,
+        rng.normal(0, 1, n),
+        np.where(rng.random(n) < 0.5, rng.normal(1.2, 0.8, n), rng.normal(-1.2, 0.8, n)),
+    )
+    score = np.digitize(latent, [-1.2, -0.4, 0.4, 1.2]) + 1
+    df = pl.DataFrame({"program": program, "satisfaction": score})
+    digest = onceover.profile(df, target="satisfaction").to_digest(8000)
+    assert "possible combinations" in digest
+    assert "program and satisfaction" in digest
