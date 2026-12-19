@@ -12,6 +12,19 @@
 //! positive values, is a code however wide the fence is), so a
 //! merely common value in a skewed column (in-bulk) and a
 //! scattered far-tail value (no window) both stay quiet.
+//!
+//! The zero rule needs more than the sign boundary: 0 is an
+//! ordinary value of an integer code range (clinic ids 0..59,
+//! regions 0..39), so a repeated 0 counts as a code only when it
+//! is separated from the other values' grid, its count stands out
+//! against the counts of its nearest values, or its rows are far
+//! more concentrated than theirs. In a frame sorted by the column
+//! every value sits in a narrow window, so the window alone says
+//! nothing there. A two-valued
+//! column has no bulk for either value to sit outside, so neither
+//! value of a 0/1 indicator is a candidate. Identifier and entity
+//! columns are left out by the pipeline: their values are labels,
+//! not measurements, so no value of theirs is a missing-data code.
 
 use onceover_report::{EvidenceBasis, Finding, Method, Pattern};
 use serde_json::json;
@@ -37,6 +50,20 @@ const MAX_PER_COLUMN: usize = 3;
 /// over the other values; below it the whole-column fence is
 /// used (the candidate cannot move it enough to matter).
 const EXACT_FENCE_SHARE: f64 = 0.05;
+/// The zero rule: a repeated 0 against same-signed values is a
+/// code when the gap to the nearest other value exceeds
+/// ZERO_GAP_SPACINGS times the median spacing between consecutive
+/// distinct other values, or when its count is at least
+/// ZERO_DOMINANCE times the median count of its ZERO_NEIGHBOURS
+/// nearest other values, or when its row window is at most
+/// ZERO_WINDOW_CONTRAST times the median window of those neighbours
+/// (neighbours with fewer than ZERO_NEIGHBOUR_MIN rows have no
+/// window to compare).
+const ZERO_GAP_SPACINGS: f64 = 3.0;
+const ZERO_DOMINANCE: f64 = 4.0;
+const ZERO_NEIGHBOURS: usize = 10;
+const ZERO_WINDOW_CONTRAST: f64 = 0.25;
+const ZERO_NEIGHBOUR_MIN: usize = 5;
 
 pub fn sentinel_values(table: &TypedTable) -> Vec<Finding> {
     sentinel_values_for_columns(table, &(0..table.cols.len()).collect::<Vec<_>>())
@@ -82,10 +109,15 @@ pub fn sentinel_values_for_columns(table: &TypedTable, columns: &[usize]) -> Vec
         for &(_, key, _) in &entries {
             *counts.entry(key).or_default() += 1;
         }
+        // A two-valued column (a 0/1 indicator, a yes/no code) has
+        // no bulk for either value to sit outside.
+        if counts.len() < 3 {
+            continue;
+        }
         let mut positions: HashMap<i128, Vec<usize>> = counts
-            .into_iter()
-            .filter(|(_, n)| *n >= MIN_OCCURRENCES)
-            .map(|(key, n)| (key, Vec::with_capacity(n)))
+            .iter()
+            .filter(|(_, n)| **n >= MIN_OCCURRENCES)
+            .map(|(key, n)| (*key, Vec::with_capacity(*n)))
             .collect();
         if positions.is_empty() {
             continue;
@@ -161,7 +193,9 @@ pub fn sentinel_values_for_columns(table: &TypedTable, columns: &[usize]) -> Vec
             }
             let boundary = (omin >= 0.0 && v < 0.0)
                 || (omax <= 0.0 && v > 0.0)
-                || (v == 0.0 && (omin > 0.0 || omax < 0.0));
+                || (v == 0.0
+                    && (omin > 0.0 || omax < 0.0)
+                    && zero_stands_apart(&counts, &entries, col, key, count, best_span));
             if !boundary && v >= lo_f && v <= hi_f {
                 continue; // in-bulk: a common value, not a code
             }
@@ -239,6 +273,90 @@ pub fn sentinel_values_for_columns(table: &TypedTable, columns: &[usize]) -> Vec
 
 /// (q1 - 3*IQR, q3 + 3*IQR) over the given values, quartiles by
 /// linear interpolation (type-7).
+/// Whether a repeated 0 against same-signed other values is set
+/// apart from them: separated from their value grid by a gap wider
+/// than ZERO_GAP_SPACINGS typical spacings, or repeated at least
+/// ZERO_DOMINANCE times as often as its nearest values. A 0 that
+/// continues an integer range at an ordinary frequency (the first
+/// id of 0..59) is neither.
+fn zero_stands_apart(
+    counts: &HashMap<i128, usize>,
+    entries: &[(usize, i128, f64)],
+    col: &TypedCol,
+    zero_key: i128,
+    zero_count: usize,
+    zero_span: usize,
+) -> bool {
+    let value_of = |key: i128| -> f64 {
+        match col {
+            TypedCol::I64 { .. } => (key as i64) as f64,
+            TypedCol::U64 { .. } => key as f64,
+            TypedCol::Decimal { scale, .. } => key as f64 / 10f64.powi(*scale as i32),
+            _ => f64::from_bits(key as u64),
+        }
+    };
+    // Distinct other values by distance from 0, with their keys and
+    // counts.
+    let mut others: Vec<(f64, usize, i128)> = counts
+        .iter()
+        .filter(|(k, _)| **k != zero_key)
+        .map(|(k, n)| (value_of(*k).abs(), *n, *k))
+        .collect();
+    if others.is_empty() {
+        return false;
+    }
+    others.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+    let gaps: Vec<f64> = others.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    if !gaps.is_empty() {
+        let spacing = median(gaps);
+        if spacing > 0.0 && others[0].0 > ZERO_GAP_SPACINGS * spacing {
+            return true;
+        }
+    }
+    let nearest = &others[..others.len().min(ZERO_NEIGHBOURS)];
+    let near: Vec<f64> = nearest.iter().map(|(_, n, _)| *n as f64).collect();
+    if zero_count as f64 >= ZERO_DOMINANCE * median(near) {
+        return true;
+    }
+    // Window contrast: the neighbours' own shortest covering windows.
+    let mut rows: HashMap<i128, Vec<usize>> = nearest
+        .iter()
+        .filter(|(_, n, _)| *n >= ZERO_NEIGHBOUR_MIN)
+        .map(|(_, n, k)| (*k, Vec::with_capacity(*n)))
+        .collect();
+    if rows.is_empty() {
+        return false;
+    }
+    for &(r, k, _) in entries {
+        if let Some(v) = rows.get_mut(&k) {
+            v.push(r);
+        }
+    }
+    let spans: Vec<f64> = rows.values().map(|p| cover_span(p) as f64).collect();
+    zero_span as f64 <= ZERO_WINDOW_CONTRAST * median(spans)
+}
+
+/// Shortest run of rows covering WINDOW_COVER_SHARE of the given
+/// (ascending) positions.
+fn cover_span(pos: &[usize]) -> usize {
+    let count = pos.len();
+    let k = ((count as f64 * WINDOW_COVER_SHARE).ceil() as usize).clamp(1, count);
+    (0..=(count - k))
+        .map(|s| pos[s + k - 1] - pos[s] + 1)
+        .min()
+        .unwrap_or(usize::MAX)
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(|a, b| a.total_cmp(b));
+    let m = v.len() / 2;
+    if v.len() % 2 == 1 {
+        v[m]
+    } else {
+        0.5 * (v[m - 1] + v[m])
+    }
+}
+
 fn fence(values: &[f64]) -> (f64, f64) {
     let mut sorted = values.to_vec();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
