@@ -349,6 +349,7 @@ struct Fact<'a> {
 }
 
 fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
+    let designated = designated_target(findings);
     let mut weak: Vec<(&'a Value, Vec<String>)> = Vec::new();
     let mut by_key: BTreeMap<Vec<String>, usize> = BTreeMap::new();
     let mut facts: Vec<Fact<'a>> = Vec::new();
@@ -384,6 +385,17 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
                     }
                 }
             }
+        }
+        // A jump in the designated target along an axis answers the
+        // question the target was declared for. Keyed on its columns
+        // it folds into an order constraint between the same columns
+        // (outcome <= score holds on every row and says nothing about
+        // the jump), and the exact form wins the line (issue #488).
+        if str_field(f, "type") == Some("step_discontinuity")
+            && designated.is_some()
+            && f.get("subject").and_then(|s| str_field(s, "target")) == designated
+        {
+            key.insert(0, "jump:target".to_string());
         }
         if let Some(&slot) = by_key.get(&key) {
             let cur = facts[slot].rep;

@@ -1848,7 +1848,13 @@ candidate is reported only when its local level gap is
 scale-invariant (the gap between the nearest 60
 evaluation points per side vs the nearest 15 stays near 1, with the
 small-scale gap significant); a steep smooth transition, whose gap
-grows with scale, is not reported as a jump. Because the screen runs
+grows with scale, is not reported as a jump. The exception is the
+pair the caller asked about: with a designated target and a declared
+`ordered_axis`, a candidate of the target along that axis that clears
+the reporting bars below but not this typing test is reported as a
+candidate jump, `ambiguous: true` in the evidence, with the claim
+stating the typing numbers and that a smooth curve may fit as well;
+the coverage entry counts these. Because the screen runs
 for every numeric target, reporting applies stricter bars than
 flagging: |z| >= 4 on the evaluation half and a held-out gain of at
 least 0.5% of the target's evaluation-half variance. Diagonal

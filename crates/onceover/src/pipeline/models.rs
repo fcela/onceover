@@ -739,12 +739,24 @@ fn run_discontinuities_inner(
             } else {
                 Some(prep.disc_axes.as_slice())
             };
+        // A designated target and a declared ordered axis are a
+        // question the caller asked: near-miss candidates on that pair
+        // are reported as ambiguous rather than dropped (issue #488).
+        let mut cfg = state.tier.disc.clone();
+        if let Some(tci) = state
+            .cfg
+            .target
+            .as_deref()
+            .and_then(|t| table.names.iter().position(|n| n == t))
+        {
+            cfg.declared_pairs = prep.disc_axes.iter().map(|&a| (tci, a)).collect();
+        }
         let out = profile_discontinuities(
             table,
             &prep.scaffold_excluded,
             Some(&measures),
             axes_arg,
-            &state.tier.disc,
+            &cfg,
         );
         if out.deadline_stopped {
             state.deadline_hit = true;
