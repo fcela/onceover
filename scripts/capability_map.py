@@ -464,6 +464,12 @@ ENTRIES = {
         "states": "A column's missingness is predictable from the other columns, with the driver columns and their gain shares named.",
         "example": "Whether occupation is missing is predictable from work_class (73% of gain), age (11% of gain), income (8% of gain): a model of the other columns identifies the missing rows with holdout AUC 1.00 (occupation is missing on 2,809 of 48,842 rows, 5.8%)",
     },
+    "incomplete_followup": {
+        "question": "missing",
+        "detector": "missingness",
+        "states": "A delayed binary target was extracted before its latest rows were followed for the full delay window, so their observed rate is short; the delays of earlier rows give the expected shortfall.",
+        "example": "converted is not yet fully observed for the latest click_day values: conversion_day trails click_day by up to 18.7 (99th percentile of 1,536 delays) and ends at 60, so the 5,700 rows with click_day after 41.3 have not had the full follow-up. Their observed rate is 6.6% against 9.4% on earlier rows; the delays of the earlier rows predict 6.3% from incomplete follow-up alone. Rates or contrasts of converted that include these rows are not comparable with earlier ones without a delay adjustment, or a restriction to click_day up to 41.3",
+    },
     "gap": {
         "question": "missing",
         "detector": "series",

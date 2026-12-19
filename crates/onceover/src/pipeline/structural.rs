@@ -699,8 +699,22 @@ fn run_missingness(state: &mut RunState<'_>, table: &TypedTable, prep: &Prepared
             .copied()
             .filter(|i| !prep.basis.indicators.iter().any(|(f, _)| f == i))
             .collect();
-        let (mut f, detail) =
+        let (mut f, mut detail) =
             onceover_mines::profile_missingness(table, &explainers, axis, indicator_cap);
+        // A delayed binary target extracted before its latest rows
+        // were followed for the full window (issue #509).
+        let time_column = state
+            .cfg
+            .hints
+            .as_ref()
+            .and_then(|h| h.time.as_deref())
+            .or(prep.frame.axis_name.as_deref());
+        if let (Some(target), Some(time)) = (state.cfg.target.as_deref(), time_column) {
+            let (finding, clause) = onceover_mines::incomplete_followup(table, target, time);
+            detail.push_str("; ");
+            detail.push_str(&clause);
+            f.extend(finding);
+        }
         state.stamp("missingness", PassInfo::ran(detail));
         state.findings.append(&mut f);
     }

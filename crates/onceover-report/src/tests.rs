@@ -467,6 +467,7 @@ fn facets_derive_the_stated_category_for_every_pattern() {
         (MissingValues, Category::Missingness),
         (SentinelValues, Category::Missingness),
         (PredictableMissingness, Category::Missingness),
+        (IncompleteFollowup, Category::Missingness),
         (ValueConcentration, Category::Concentration),
         (ModalShare, Category::Concentration),
         (SpikeCells, Category::Concentration),
@@ -1829,11 +1830,11 @@ fn pressure_detector_caps_bind_under_pressure() {
 
 #[test]
 fn pattern_taxonomy_is_complete_and_self_consistent() {
-    // 73 patterns, including the two views-pass patterns
+    // 74 patterns, including the two views-pass patterns
     // (modal_share, spike_cells) that Finding::from_statement
     // callers name directly, and the four entity-fingerprint
     // patterns.
-    assert_eq!(Pattern::ALL.len(), 73);
+    assert_eq!(Pattern::ALL.len(), 74);
     let mut pairs = std::collections::BTreeSet::new();
     for pattern in Pattern::ALL {
         let facets = Facets::for_pattern(
@@ -1850,9 +1851,9 @@ fn pattern_taxonomy_is_complete_and_self_consistent() {
         );
         pairs.insert((category, pattern.subtype()));
     }
-    // 72 distinct (category, type) pairs: "predictive" is shared
+    // 73 distinct (category, type) pairs: "predictive" is shared
     // by two patterns; every other pattern carries its own type.
-    assert_eq!(pairs.len(), 72);
+    assert_eq!(pairs.len(), 73);
 }
 
 #[test]
