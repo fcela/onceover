@@ -13,9 +13,16 @@
 //! and the profile cannot tell the two apart.
 //!
 //! The discrimination rule is local. A candidate value must occur
-//! at least MIN_PILE times, hold at most MAX_SHARE of the evaluated
-//! rows, and occur at least DOMINANCE times the median count of
-//! its nearest distinct neighbours on the support — so a smooth
+//! at least MIN_PILE times and at least DOMINANCE times the median
+//! count of its nearest distinct neighbours on the support. There
+//! is no upper bound on the pile's share: a cap holding a third of
+//! the rows is still a cap, and the dominance rule, the distinct
+//! floor, the canonical scales and a trend check (the pile must
+//! also dominate the count its two nearest values extrapolate to,
+//! so the first value of a declining count distribution is not a
+//! pile) already tell a pile from a mode (issue #487; a share
+//! ceiling of 25% silenced a 26% cap while a 25% one fired) — so a
+//! smooth
 //! distribution reaching its bound (neighbouring values carry
 //! comparable counts, as in graded 0-100 scores) stays quiet, as do
 //! count columns (narrow support, below MIN_DISTINCT), constant
@@ -56,9 +63,6 @@ const MIN_PILE: usize = 10;
 const MIN_INTERIOR_PILE: usize = 20;
 /// Minimum other rows before the bulk comparison is meaningful.
 const MIN_BULK: usize = 40;
-/// A pile holding more than this share of the evaluated rows is
-/// the column's mode or its floor, not a boundary artifact.
-const MAX_SHARE: f64 = 0.25;
 /// The pile must occur at least this many times the median count
 /// of its nearest distinct neighbours.
 const DOMINANCE: f64 = 4.0;
@@ -369,7 +373,7 @@ fn boundary_mass_column(table: &TypedTable, i: usize, col: &TypedCol) -> Vec<Fin
                 ("row_sampled".into(), json!(false)),
                 (
                     "method".into(),
-                    json!("exact value-count scan: a boundary value occurring >= 10 times (an interior mass point in a zero-inflated column: >= 20 times), <= 25% of evaluated rows, and >= 4x the median count of its nearest distinct neighbours (an interior value must dominate the median count on each side of it separately); a zero pile must also be isolated from the next value by >= 1 bulk IQR; piles at the bounds of a canonical bounded scale (0-1, 0-100, 1-5, ...) are not reported"),
+                    json!("exact value-count scan: a boundary value occurring >= 10 times (an interior mass point in a zero-inflated column: >= 20 times) and >= 4x both the median count of its nearest distinct neighbours and the count its two nearest values extrapolate to (an interior value must dominate the median count on each side of it separately); a zero pile must also be isolated from the next value by >= 1 bulk IQR; piles at the bounds of a canonical bounded scale (0-1, 0-100, 1-5, ...) are not reported"),
                 ),
         ]);
         if kind == "interior" {
@@ -398,7 +402,7 @@ fn boundary_mass_column(table: &TypedTable, i: usize, col: &TypedCol) -> Vec<Fin
             break;
         }
         let (v, c) = support[idx];
-        if c < MIN_PILE || c as f64 / n as f64 > MAX_SHARE || n - c < MIN_BULK {
+        if c < MIN_PILE || n - c < MIN_BULK {
             continue;
         }
         if canonical {
@@ -414,6 +418,20 @@ fn boundary_mass_column(table: &TypedTable, i: usize, col: &TypedCol) -> Vec<Fin
         };
         let baseline = median_usize(&window);
         if (c as f64) < DOMINANCE * baseline.max(1.0) {
+            continue;
+        }
+        // Trend check: a count distribution that rises toward the
+        // boundary (1 contact: 17544 rows, 2: 12505, 3: 5521) beats
+        // the median of its thin far neighbours without breaking its
+        // own trend. The pile must also dominate the count the two
+        // nearest values extrapolate to at the boundary.
+        let (n1, n2) = if kind == "maximum" {
+            (support[idx - 1].1, support[idx - 2].1)
+        } else {
+            (support[idx + 1].1, support[idx + 2].1)
+        };
+        let trend = n1 as f64 * (n1 as f64 / n2.max(1) as f64).max(1.0);
+        if (c as f64) < DOMINANCE * trend {
             continue;
         }
         if v == 0.0 {
@@ -455,7 +473,7 @@ fn boundary_mass_column(table: &TypedTable, i: usize, col: &TypedCol) -> Vec<Fin
                     continue; // the nonzero support's own edges are
                               // boundary questions, not interior ones
                 }
-                if c < MIN_INTERIOR_PILE || c as f64 / n as f64 > MAX_SHARE {
+                if c < MIN_INTERIOR_PILE {
                     continue;
                 }
                 let lo = w.saturating_sub(NEIGHBOURS);

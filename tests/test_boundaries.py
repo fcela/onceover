@@ -234,3 +234,79 @@ def test_planted_caps_are_recalled_across_positions_shares_and_seeds():
                 )
                 found += 1
     assert found == cases, f"recall {found}/{cases}"
+
+
+def _capped_discount(seed: int = 42, n: int = 6000) -> list[float]:
+    # Issue #487: a beta(2, 5) share clipped at 0.5, with extra mass
+    # moved to the cap, rounded to 3 decimals: 26.4% of rows at 0.5.
+    rng = random.Random(seed)
+    vals = []
+    for _ in range(n):
+        v = min(rng.betavariate(2, 5), 0.5)
+        if rng.random() < 0.18:
+            v = 0.5
+        vals.append(round(v, 3))
+    return vals
+
+
+def test_cap_pile_above_a_quarter_of_rows_fires():
+    vals = _capped_discount()
+    share = sum(1 for v in vals if v == 0.5) / len(vals)
+    assert share > 0.25
+    report = onceover.profile(pl.DataFrame({"discount_pct": vals}), detectors=["boundary_mass"])
+    hits = _hits(report, "discount_pct")
+    assert len(hits) == 1
+    payload = _payload(hits[0])
+    assert payload["boundary"] == "maximum"
+    assert payload["value"] == 0.5
+    assert payload["count"] == sum(1 for v in vals if v == 0.5)
+    assert "at its maximum, 0.5" in hits[0]["claim"]
+
+
+def test_cap_pile_holding_a_third_of_rows_fires():
+    rng = random.Random(7)
+    raw = [rng.gauss(100.0, 15.0) for _ in range(5000)]
+    cap = sorted(raw)[int(5000 * 0.65)]
+    vals = [round(min(v, cap), 2) for v in raw]
+    report = onceover.profile(pl.DataFrame({"sensor": vals}))
+    hits = _hits(report, "sensor")
+    assert len(hits) == 1
+    assert _payload(hits[0])["share"] > 0.33
+
+
+def test_modal_maximum_of_a_smooth_count_stays_quiet():
+    # A large share at the maximum that its neighbours share too is
+    # the shape of the distribution, not a pile.
+    rng = random.Random(9)
+    vals = [min(int(rng.expovariate(1 / 40.0)), 25) for _ in range(4000)]
+    vals = [25 - v for v in vals]  # mass rises toward the maximum
+    report = onceover.profile(pl.DataFrame({"score": vals}))
+    assert _hits(report, "score") == []
+
+
+def test_large_zero_floor_in_a_zero_inflated_amount_stays_quiet():
+    # 60% zeros next to small positive amounts: ordinary zero
+    # inflation, now with no share ceiling to fall back on.
+    rng = random.Random(13)
+    vals = [0.0 if rng.random() < 0.6 else round(rng.expovariate(1 / 30.0), 2) for _ in range(5000)]
+    report = onceover.profile(pl.DataFrame({"spend": vals}))
+    assert _hits(report, "spend") == []
+
+
+def test_first_value_of_a_declining_count_stays_quiet():
+    # The bank-marketing campaign-contacts shape: 39% of rows at 1,
+    # then 28%, 12%, ... down a long thin tail. The pile at the
+    # minimum beats the median of its thin far neighbours but not the
+    # count its own trend extrapolates to.
+    rng = random.Random(17)
+    vals = []
+    for _ in range(20000):
+        k = 1
+        while rng.random() < 0.45 and k < 60:
+            k += 1
+        vals.append(k)
+    # A long thin tail so the column has 20+ distinct values.
+    vals += list(range(20, 64))
+    assert sum(1 for v in vals if v == 1) / len(vals) > 0.25
+    report = onceover.profile(pl.DataFrame({"contacts": vals}))
+    assert _hits(report, "contacts") == []
