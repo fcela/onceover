@@ -96,7 +96,16 @@ pub fn boundary_mass(table: &TypedTable) -> Vec<Finding> {
         .cols
         .par_iter()
         .enumerate()
-        .map(|(i, col)| boundary_mass_column(table, i, col))
+        .map(|(i, col)| {
+            let mut found = boundary_mass_column(table, i, col);
+            // The bunching reading (issue #507): a spike below an
+            // interior threshold next to a hole above it.
+            if col.is_numeric() && found.len() < MAX_PER_COLUMN {
+                let values: Vec<f64> = (0..table.n).filter_map(|r| col.numeric_at(r)).collect();
+                found.extend(crate::bunching::bunching(&table.names[i], &values, table.n));
+            }
+            found
+        })
         .collect();
     per_column.into_iter().flatten().collect()
 }
@@ -546,7 +555,7 @@ fn bulk_quartiles(sorted: &[f64], pile: f64, pile_count: usize) -> (f64, f64) {
     (med, q3 - q1)
 }
 
-fn fmt_num(v: f64) -> String {
+pub(crate) fn fmt_num(v: f64) -> String {
     if v == v.trunc() && v.abs() < 1e15 {
         format!("{}", v as i64)
     } else {
