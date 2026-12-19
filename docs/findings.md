@@ -665,12 +665,20 @@ The same ledger is available in four forms:
   removal plus an addition), and, for columns present in both
   with an unchanged dtype, the card quantities that moved, each
   with its before and after values, the absolute change, and the
-  relative change where one is meaningful. The compared
-  quantities are the card pass's exact counts — rows, nulls and
-  their share, distinct values — and, for numeric columns, the
-  mean, minimum, and maximum the card carries; the card carries
-  no sum, so none is reported, and the rest of the card is not
-  diffed. Column identity is by name, so a renamed column reads
+  relative change where one is meaningful: always for counts,
+  shares, the standard deviation and the zero count, and for a
+  location (mean, median, minimum, maximum) only when neither
+  profile holds a negative value, since a ratio of locations
+  that cross or sit near zero carries no information. A changed
+  mean also carries `standardized`, the shift in pooled standard
+  deviations. The compared quantities are the card pass's exact
+  counts — rows, nulls and their share, distinct values — and,
+  for numeric columns, the mean, standard deviation, minimum,
+  median, maximum, and zero count the card carries; the card
+  carries no sum, so none is reported, and the rest of the card
+  is not diffed. `other` must be a report: pass
+  `onceover.profile(other_df)`, not the frame (a frame raises
+  `TypeError`). Column identity is by name, so a renamed column reads
   as a removal plus an addition, and row-level changes are not
   compared. Each digest line names the one finding that speaks
   for its fact, so a line can be expanded with
@@ -694,7 +702,9 @@ The same ledger is available in four forms:
   remainder to the sections still holding facts. Inside a section,
   findings are merged into facts — one line per distinct set of
   stated columns, the exact form of a fact standing for its
-  statistical restatements — and each line is the representative
+  statistical restatements; a statement about rows or about the
+  whole frame (duplicate rows, a long-format layout) is its own
+  fact even when its columns are those of a relation — and each line is the representative
   finding's claim, its numbers at three significant figures,
   followed by that finding's id. Weak tested associations collapse
   into a single counted line. When the lines exceed the budget,
