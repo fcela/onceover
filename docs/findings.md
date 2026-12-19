@@ -63,7 +63,7 @@ path.
 <!-- generated:taxonomy-index -->
 | Category | Types |
 |---|---|
-| `missingness` | `missing_values`, `sentinel_values`, `predictable_missingness` |
+| `missingness` | `missing_values`, `sentinel_values`, `predictable_missingness`, `incomplete_followup` |
 | `concentration` | `value_concentration`, `modal_share`, `spike_cells`, `hotspot`, `concentration_over_time`, `outlier_entity`, `entity_specialists`, `outcome_distribution` |
 | `column_roles` | `categorical_role`, `identifier_role`, `long_format`, `duplicate_encoding` |
 | `uniqueness` | `uniqueness` |
@@ -80,13 +80,13 @@ path.
 
 | Category | Type or required definition | Meaning |
 |---|---|---|
-| `missingness` | Missing counts and scope in evidence | Missing observations within recorded rows: a statement for each column missing on at least 1% of rows, with the pattern behind it when one clears a Bonferroni bar (a grouping level, a numeric threshold, or a point on the time axis, from `pattern`, `pattern_column` and the rate metrics in the evidence), and blocks of columns missing on the same rows (`pattern`: `co_missing`), from the `missingness` detector; also, from the same detector, a statement when a column's missingness is predictable from the other columns (`predictable_missingness`): a gradient-boosting model of the column's missingness indicator, stated when its holdout AUC reaches 0.65, with the driver columns and their gain shares in the evidence; also sentinel values standing in for missing data — one implausible value repeated in a narrow row window (the `sentinels` detector; value, count, window, and the column mean with and without it in the evidence) |
+| `missingness` | Missing counts and scope in evidence | Missing observations within recorded rows: a statement for each column missing on at least 1% of rows, with the pattern behind it when one clears a Bonferroni bar (a grouping level, a numeric threshold, or a point on the time axis, from `pattern`, `pattern_column` and the rate metrics in the evidence), and blocks of columns missing on the same rows (`pattern`: `co_missing`), from the `missingness` detector; also, from the same detector, a statement when a column's missingness is predictable from the other columns (`predictable_missingness`): a gradient-boosting model of the column's missingness indicator, stated when its holdout AUC reaches 0.65, with the driver columns and their gain shares in the evidence; also, from the same detector with a target and a time axis, a statement that a delayed binary target is not yet fully observed for the latest rows (type `incomplete_followup`; below, "Incomplete follow-up"); also sentinel values standing in for missing data — one implausible value repeated in a narrow row window (the `sentinels` detector; value, count, window, and the column mean with and without it in the evidence) |
 | `concentration` | Distinct counts, dominant shares, concentration measures | Concentration of a value distribution, including constants; also hotspots — cells of a 2–3 column combination holding far more rows than the marginals predict under independence (the `hotspots` detector; observed vs expected rows, ratio, and the multiplicity bar in the evidence); with weights declared through the `weights` hint, also cells whose rows carry a share of a declared weight far above their share of rows (the same detector; the weight's name, both shares, the share ratio, the weight-margin expectation for decomposition, and the multiplicity bar over cells × weights in the evidence); also two panel readings from the `series` detector's panel scan, on an entity × time grain (the frame model's grain factor, or an identifier- or dimension-role column, crossed with the time axis), which the whole-column readings cannot make because they pool the periods and never aggregate to the entity: type `concentration_over_time` with form `per_period_top_share`, for the share of each period's total of a measure held by the top group of entities (the largest ceil(1% of the entities), at least one), counting only periods in which at least half of the entities are active — a period one entity occupies alone has a top share of 100% by construction — stated when the median period's share is at least 30%, or when the mean share over the last third of periods exceeds the first third by at least 10 share points and reaches at least 20% — the claim gives the shares, the equal-split share for scale, and the largest entities of the last period; type `outlier_entity` with form `entity_total_tail`, for entities whose total of a measure over all periods is at least 10 times the typical entity's total (the median, or the upper quartile when the median is zero) and above the upper quartile plus three interquartile ranges — the claim names the entities with their totals, multiples, and shares. Both need at least 20 entities; shares need a non-negative measure with a positive total, and two-valued measures are flags, not volumes, and are not examined; also two readings from the on-request `row_clusters` pass, over the clusters of its greedy partition of the rows: type `modal_share`, for a column holding one exact value (a level, for a categorical column) on at least 90% of a cluster's non-null rows, the cluster holding at least 30 non-null observations of the column — the claim gives the value, its count and share of the cluster, and the cluster's row range, and clusters degenerate on the same column are stated in the one claim, with each cluster's value and share in the evidence; type `spike_cells`, for individual cells of a column whose log predictive density under their cluster falls more than 10 nats below the column's median log predictive density — leave-one-out under the cell's own cluster, with cells of a cluster under 30 rows scored under the largest cluster instead — at most 20 cells per column, each cell's row, value, and log predictive density in the evidence. Both carry the partition's qualification in the claim: a greedy deterministic partition whose scores are marginal-likelihood values, not posterior probabilities |
 | `column_roles` | `specification.definition.role` | Suggested interpretation of a column, supported by observations |
 | `column_roles` | Type `long_format`; `specification.definition` names `index`, `attribute`, and `measure` | The frame is in long format; pivoting on the attribute gives one column per level. At standard and deep budgets the wide form is profiled too and its findings are merged into the same report, tagged `source_form` in their evidence (coverage entry `pivot_profile`) |
 | `uniqueness` | Compared columns and equality criterion | Single-column or composite uniqueness, with any recorded repetitions |
 | `duplicates` | Subject unit, compared columns, comparison criterion, missing-value policy | Repetition under a stated comparison; also type `near_duplicate_rows` from the `row_consistency` detector, for rows repeating another on every column but one beyond what chance coincidence on the compared columns explains, with `varying_column`, the count, and `expected_by_chance` in the evidence: when the baseline is non-trivial (at least one expected pair) the claim states it together with the over-chance ratio (`over_chance` in the evidence), the score's share term is multiplied by a saturating function of the log over-chance ratio and the score is capped at 0.70 once the expected pairs exceed 1% of the rows, and a statement whose over-chance ratio is under 10 (or under 20 with a baseline above 1% of the rows) is placed in report band 3, not band 1. Exact `duplicate_rows` statements carry `distinct_rows` and `support_size` (the product of the compared columns' distinct counts, a column with missing values counting one more value) in the evidence; when a table of at least 100 rows over at least two compared columns has realised at least 90% of a support no larger than the table itself, the repeats are forced by the support and are stated as a `value_concentration` cardinality statement (detector `row_duplicates`, algorithm `support_saturation`) instead of a duplicate-rows claim |
-| `formats` | Format counts and examples | Inconsistent representations within a field; also type `content_anomaly` from the `content_anomalies` detector, with `kind` in the evidence: `numbers_as_text`, `dates_as_text`, `booleans_as_text`, `email`, `url`, `uuid`, `ipv4` (the share of values that fit and the ones that do not), `label_variants` (labels differing only in case or spacing), `possible_misspelling` (rare labels close to a common one), `long_text`, `repeated_extreme` (one value repeated at an isolated extreme), `minority_sign`, `zero_inflation`, `two_modes`, `temporal_outlier`; also granularity changes in float columns — the integer-valued share switching regime at a seam row (exact split scan; `change_row` and both shares in the evidence), from the granularity detector; and recording-process fingerprints from the `digit_fingerprints` detector: heaping on round multiples, terminal-digit preference, and Benford first-digit deviation on eligible columns (observed shares against their baselines in the evidence); and boundary mass from the `boundary_mass` detector: a value piled at a numeric column's observed minimum or maximum (or, in a zero-inflated column, an unusual interior mass point) whose count dominates the median count of its nearest distinct values — the pile's count and share, the local baseline, the bulk's span and quartiles, and example rows in the evidence; the claim states the pile-up as observed and the interpretation names a recording cap or floor as one possible cause, never as the conclusion |
+| `formats` | Format counts and examples | Inconsistent representations within a field; also type `content_anomaly` from the `content_anomalies` detector, with `kind` in the evidence: `numbers_as_text`, `dates_as_text`, `booleans_as_text`, `email`, `url`, `uuid`, `ipv4` (the share of values that fit and the ones that do not), `label_variants` (labels differing only in case or spacing), `possible_misspelling` (rare labels close to a common one), `long_text`, `repeated_extreme` (one value repeated at an isolated extreme), `minority_sign`, `zero_inflation`, `two_modes`, `temporal_outlier`; also granularity changes in float columns — the integer-valued share switching regime at a seam row (exact split scan; `change_row` and both shares in the evidence), from the granularity detector; and recording-process fingerprints from the `digit_fingerprints` detector: heaping on round multiples (against the 1/unit share; for integer columns under 200 in magnitude, against the counts of the values one and two units from each multiple of 5 and 10, with the largest heap points in the evidence), terminal-digit preference, and Benford first-digit deviation on eligible columns (observed shares against their baselines in the evidence); and boundary mass from the `boundary_mass` detector: a value piled at a numeric column's observed minimum or maximum (or, in a zero-inflated column, an unusual interior mass point) whose count dominates the median count of its nearest distinct values — the pile's count and share, the local baseline, the bulk's span and quartiles, and example rows in the evidence; the claim states the pile-up as observed and the interpretation names a recording cap or floor as one possible cause, never as the conclusion |
 | `dependencies` | Type `functional` | Inputs determine a target through a value mapping, subject to scope, comparison, tolerance and exceptions, from the `functional_dependencies` detector |
 | `dependencies` | Type `affine` | One column is an affine function of another on the evaluated rows, from the `identities` detector's pairwise fits, stated with its coefficients in the evidence |
 | `dependencies` | Type `arithmetic_identity` | An exact arithmetic identity over two or three terms — unit-coefficient sums and differences, products, ratios, and fitted linear combinations — or an exact decomposition of four to eight parts, from the `identities` detector; decompositions are found by a components-first search: candidate parts are the columns lying between zero and the target on at least 99% of sampled rows where both are present (a part cannot exceed the whole), at most 24 of them by mean share of the target, assembled by subtracting parts from the target on the sample and verified on every row under the same exactness standard (at least 99.9% of complete rows within the identity tolerance) |
@@ -98,7 +98,7 @@ path.
 | `conditional_rules` | Type `if_then`; structured conditions and outcome | A conditional outcome, qualified by observed frequency and baseline |
 | `associations` | Type `statistical` | Statistical association without claiming a particular mapping |
 | `associations` | Type `period_association`; period column, period labels, statistic | A numeric association whose strength changes between periods |
-| `associations` | Type `group_contrast`; group column and value, group and rest row counts in the evidence | A declared subset of the rows against the rest of the table on one column, from the `group_contrast` detector (in the default set, triggered by `hints.contrast`): means and medians with Cohen's d for numeric columns, level shares for categorical columns, the true share for boolean columns; reported only at the stated bars (below, "Group contrast") |
+| `associations` | Type `group_contrast`; group column and value, group and rest row counts in the evidence | A declared subset of the rows against the rest of the table on one column, from the `group_contrast` detector (in the default set, triggered by `hints.contrast`): means and medians with Cohen's d, the spread and, for at most 10 distinct values, the level shares for numeric columns, level shares for categorical columns, the true share for boolean columns; reported only at the stated bars (below, "Group contrast") |
 | `associations` | Type `conditioned_association`; the pair, the stratifier, the pooled and within-level effects, and the `simpson` payload in the evidence | A pooled association that does not survive conditioning on a categorical column, from the Simpson check in the `numeric_dependence` and `association_rules` screens: form `reversal` when the direction reverses within every usable level of the stratifier, form `vanishing` when the association is absent within every usable level and the combined within effect is certified near zero (below, "Tested associations") |
 | `associations` | Type `slice_shift`; the slice's conditions as structured predicates in the statement definition, the form (`tail_shift`, `median_shift`, `level_share`, `marginal_distribution_shift`, `categorical_distribution_shift`, or `rare_level_shift`) in the statement form, search-half, held-out-half and full-sample statistics in the evidence | A searched subset of the rows — a conjunction of categorical levels and numeric thresholds — under which a target column's distribution differs from the table-wide one, from the on-request `slice_shifts` detector: the share of the slice's rows above the target's 95th percentile, or the slice median's shift in IQR units, for numeric targets; a level's share within the slice against its table-wide rate, for categorical targets. A slice is stated only when the shift clears the search bars on one half of a deterministic split of the shared sample and reappears at the confirmation bars on the held-out half, with Benjamini–Hochberg q ≤ 0.05 over the confirmation family; slices with identical row sets are stated once, and the coverage entry states how many slice × target candidates were searched. The `distribution_slices` detector compares numeric or categorical distributions inside the slice with its complement and confirms a discovery-selected contrast on held-out rows (below, “Distribution slices”) |
 | `associations` | Type `level_contrast`; grouping column, level, measure column, form, level and pooled-rest medians and IQRs, the shift in pooled IQRs, the IQR ratio, rank-sum p- and q-values in the evidence | One level of a low-cardinality categorical against the pooled rest of the rows on one numeric measure, from the `level_contrasts` detector: form `location` when the level's median clears 0.5 pooled IQRs from the rest's, form `scale` when its IQR ratio clears 1.5 or 2/3 with medians in agreement, form `location_scale` when both clear, and form `constant_multiple` when the level's nine decile quotients against the rest concentrate at one quotient at least 1.25x from 1 — the unit-error shape. Calendar parts of the frame's date axis (day of week, month of year, hour of day) enter as groupings of the same scan (below, "Per-level contrasts") |
@@ -385,6 +385,7 @@ Facets by finding type (a dash is an absent `quality_dimension`):
 |---|---|---|---|---|---|---|---|
 | `missing_values`, `sentinel_values` | `column` | `distribution` | `exact` | `unconditional` | `atemporal` | `completeness` | `deviation` |
 | `predictable_missingness` | `column` | `distribution` | `model_based` | `unconditional` | `atemporal` | `completeness` | `regularity` |
+| `incomplete_followup` | `columns` | `distribution` | `model_based` | `segment_conditioned` | `ordered` | `completeness` | `deviation` |
 | `value_concentration`, `modal_share`, `spike_cells`, `outcome_distribution` | `column` | `distribution` | `exact` | `unconditional` | `atemporal` | — | `regularity` |
 | `hotspot` | `columns` | `distribution` | `approximate` | `unconditional` | `atemporal` | — | `regularity` |
 | `categorical_role`, `identifier_role` | `column` | `role` | `inferred` | `unconditional` | `atemporal` | — | `regularity` |
@@ -665,12 +666,20 @@ The same ledger is available in four forms:
   removal plus an addition), and, for columns present in both
   with an unchanged dtype, the card quantities that moved, each
   with its before and after values, the absolute change, and the
-  relative change where one is meaningful. The compared
-  quantities are the card pass's exact counts — rows, nulls and
-  their share, distinct values — and, for numeric columns, the
-  mean, minimum, and maximum the card carries; the card carries
-  no sum, so none is reported, and the rest of the card is not
-  diffed. Column identity is by name, so a renamed column reads
+  relative change where one is meaningful: always for counts,
+  shares, the standard deviation and the zero count, and for a
+  location (mean, median, minimum, maximum) only when neither
+  profile holds a negative value, since a ratio of locations
+  that cross or sit near zero carries no information. A changed
+  mean also carries `standardized`, the shift in pooled standard
+  deviations. The compared quantities are the card pass's exact
+  counts — rows, nulls and their share, distinct values — and,
+  for numeric columns, the mean, standard deviation, minimum,
+  median, maximum, and zero count the card carries; the card
+  carries no sum, so none is reported, and the rest of the card
+  is not diffed. `other` must be a report: pass
+  `onceover.profile(other_df)`, not the frame (a frame raises
+  `TypeError`). Column identity is by name, so a renamed column reads
   as a removal plus an addition, and row-level changes are not
   compared. Each digest line names the one finding that speaks
   for its fact, so a line can be expanded with
@@ -694,7 +703,9 @@ The same ledger is available in four forms:
   remainder to the sections still holding facts. Inside a section,
   findings are merged into facts — one line per distinct set of
   stated columns, the exact form of a fact standing for its
-  statistical restatements — and each line is the representative
+  statistical restatements; a statement about rows or about the
+  whole frame (duplicate rows, a long-format layout) is its own
+  fact even when its columns are those of a relation — and each line is the representative
   finding's claim, its numbers at three significant figures,
   followed by that finding's id. Weak tested associations collapse
   into a single counted line. When the lines exceed the budget,
@@ -871,7 +882,20 @@ for means, the pooled standard error for shares) — so a small
 group must differ by a lot before anything is stated. A numeric
 column constant within both populations at different constants
 is reported as a perfect separation, with `effect_size` null and
-`pooled_sd` 0 in the evidence. Categorical columns with more
+`pooled_sd` 0 in the evidence. A numeric column is also compared
+on its spread and, with at most 10 distinct values, on its level
+shares, so a change in shape with an unchanged centre (both
+extremes of a 1-5 score doubling) is stated. The spread is each
+side's mean absolute deviation from its own median (the
+Brown-Forsythe scale statistic), reported at a ratio of at least
+1.25 either way with the difference at least 3 Welch standard
+errors (`group_spread`, `rest_spread`, `spread_ratio`,
+`spread_cleared` in the evidence); level shares use the
+categorical bars (`levels` in the evidence). One finding per column
+carries all three readings: when the means clear their bar the
+claim leads with them, and otherwise it states the unchanged
+centre first and then the spread and the levels that moved.
+Categorical columns with more
 than 64 distinct values are not contrasted. Findings are ranked
 by effect size and capped at 10; the coverage entry states the
 group, the row counts on both sides (and any rows excluded for
@@ -978,6 +1002,50 @@ the size of the Benjamini–Hochberg family, and how many
 findings were reported. The detector is in the default set:
 its scans are exact quantile work in the same cost class as
 the other exact passes, and it runs at every budget.
+
+### Incomplete follow-up
+
+A binary outcome that is recorded some time after the row's own
+time, such as a conversion after a click, is often extracted
+before the latest rows have had the time to show it. Their
+observed rate then falls toward the extract date with no change
+in the true rate, and any rate or contrast that compares those
+rows with earlier ones reports the shortfall as a difference. An
+incomplete follow-up finding (`missingness` category, type
+`incomplete_followup`) states this. The `missingness` detector
+checks for it when a target is designated and the frame has a
+time axis (declared by `hints.time` or detected).
+
+The check needs three things. The target is a two-valued flag.
+Another column of the same kind as the time axis (numeric, or a
+date or datetime read in days) is present on the rows where the
+target is true and absent where it is false, with at least 99%
+agreement, and on at least 99% of the rows where it is present it
+is not earlier than the time axis; it is read as the time the
+outcome was recorded, and its difference from the time axis as
+the delay. The delay window is the 99th percentile of the
+delays, the extract is the latest event time, and the rows with
+a time-axis value later than the extract minus the window are
+the rows not yet followed for the full window.
+
+The rows at or before that cutoff give the outcome rate and the
+delay distribution. For each later row, the share of outcomes
+already visible should be the delay distribution's value at the
+row's age (the extract minus its time-axis value), which gives
+an expected count for the later rows. The statement is made when
+the delay distribution predicts a shortfall of at least 10% for
+the later rows and their observed count is at least 4 binomial
+standard errors below the earlier rate. It gives the window, the
+extract, the cutoff, the earlier and later rates, and the rate
+the delays predict, and says whether the observed rate matches
+that prediction (within 3 standard errors) or falls further
+below it, in which case part of the drop is not explained by
+follow-up. The evidence carries `event_column`, `delay_window`,
+`extract`, `cutoff`, `mature_rate`, `recent_rate`,
+`expected_recent_rate`, `predicted_shortfall`, `drop_z` and
+`fit_z`. The coverage entry of the `missingness` detector states
+the check's outcome on every run that has a target and a time
+axis, including when no event-time column was found.
 
 ### The designated outcome
 

@@ -20,7 +20,19 @@
 //! standard deviations (Cohen's d), a share difference of at
 //! least 0.10, and in every case the difference at least 3 times
 //! its standard error, so a small group must differ by a lot
-//! before anything is stated. Findings are ranked by effect size
+//! before anything is stated.
+//!
+//! A numeric column is compared on its whole distribution, not
+//! only its centre (issue #500: a program that doubles both
+//! extremes of a 1-5 score leaves the mean and median where they
+//! were). One contrast per column reports, besides the means,
+//! the spread — the mean absolute deviation from each side's
+//! median (the Brown-Forsythe scale statistic), stated when the
+//! ratio is at least 1.25 either way and the difference at least
+//! 3 Welch standard errors — and, for a column with at most 10
+//! distinct values, the level shares under the categorical bars.
+//! Any of the three clearing its bar states the contrast, with
+//! the others' numbers beside it. Findings are ranked by effect size
 //! and capped at 10: a summary of how two populations differ,
 //! not an exhaustive table.
 
@@ -59,8 +71,14 @@ const MIN_MEASURE_DISTINCT: usize = 10;
 const INTERACTION_ALPHA: f64 = 0.01;
 /// Level-dependent statements per profile.
 const MAX_INTERACTIONS: usize = 3;
+/// Scale bar: the ratio of the two sides' mean absolute deviations
+/// from their medians, either way.
+const SCALE_RATIO_MIN: f64 = 1.25;
+/// Numeric columns with at most this many distinct values are also
+/// compared on their level shares.
+const MAX_NUMERIC_LEVELS: usize = 10;
 
-const METHOD_TEXT: &str = "two-population contrast of the declared group against the rest of the table: numeric columns compare means with Cohen's d on the pooled standard deviation and are reported at |d| >= 0.5 with the mean difference at least 3 times its Welch standard error; boolean and categorical columns compare shares and are reported at a difference of at least 0.10 with the difference at least 3 times its pooled standard error; a column needs at least 10 known values on each side and each side at least 10 rows; categorical columns with more than 64 distinct values are not contrasted; at most 10 findings, ranked by effect size";
+const METHOD_TEXT: &str = "two-population contrast of the declared group against the rest of the table: numeric columns compare means with Cohen's d on the pooled standard deviation (reported at |d| >= 0.5 with the mean difference at least 3 times its Welch standard error), spreads as the mean absolute deviation from each side's median (reported at a ratio of at least 1.25 either way with the difference at least 3 times its Welch standard error), and, with at most 10 distinct values, level shares under the categorical bars; boolean and categorical columns compare shares and are reported at a difference of at least 0.10 with the difference at least 3 times its pooled standard error; a column needs at least 10 known values on each side and each side at least 10 rows; categorical columns with more than 64 distinct values are not contrasted; at most 10 findings, ranked by effect size";
 
 /// The pass's result: findings plus exactly one of a ran detail or
 /// a skip reason for the coverage entry.
@@ -284,6 +302,8 @@ fn numeric_contrast(ctx: &Ctx, ci: usize) -> Option<(f64, Finding)> {
     if g.len() < MIN_SIDE_VALUES || r.len() < MIN_SIDE_VALUES {
         return None;
     }
+    let shares = level_shares(&g, &r);
+    let spread = spread_contrast(&g, &r);
     let gs = summarize(g);
     let rs = summarize(r);
     let diff = gs.mean - rs.mean;
@@ -320,26 +340,176 @@ fn numeric_contrast(ctx: &Ctx, ci: usize) -> Option<(f64, Finding)> {
         .sqrt();
     let d = diff / pooled_sd;
     let welch_se = (gs.sd * gs.sd / gs.n as f64 + rs.sd * rs.sd / rs.n as f64).sqrt();
-    if d.abs() < NUMERIC_EFFECT_MIN || diff.abs() < SUPPORT_Z * welch_se {
-        return None;
-    }
     metrics.insert("pooled_sd".into(), json!(pooled_sd));
     metrics.insert("effect_size".into(), json!(d));
-    let claim = format!(
-        "{name} averages {} in the group ({}; {} rows) against {} in the other {} rows — a difference of {}, {} pooled standard deviations (medians {} against {})",
-        crate::fmt_float(gs.mean),
-        ctx.group_def,
-        gs.n,
-        crate::fmt_float(rs.mean),
-        rs.n,
-        crate::fmt_float(diff),
-        crate::fmt_float(d.abs()),
-        crate::fmt_float(gs.median),
-        crate::fmt_float(rs.median),
-    );
-    let rank = (d.abs() / 2.0).min(1.0);
-    let score = 0.5 + 0.225 * d.abs().min(2.0);
+    let location = d.abs() >= NUMERIC_EFFECT_MIN && diff.abs() >= SUPPORT_Z * welch_se;
+    if let Some(sp) = &spread {
+        metrics.insert("group_spread".into(), json!(sp.group));
+        metrics.insert("rest_spread".into(), json!(sp.rest));
+        metrics.insert("spread_ratio".into(), json!(sp.ratio));
+        metrics.insert("spread_cleared".into(), json!(sp.cleared));
+    }
+    let moved: Vec<&(f64, f64, f64, f64)> = shares.iter().filter(|l| l.3 != 0.0).collect();
+    if !moved.is_empty() {
+        metrics.insert(
+            "levels".into(),
+            json!(moved
+                .iter()
+                .take(MAX_LEVELS_REPORTED)
+                .map(|(v, pg, pr, dd)| json!({"level": v, "group_share": pg, "rest_share": pr, "difference": dd}))
+                .collect::<Vec<_>>()),
+        );
+    }
+    let scale = spread.as_ref().is_some_and(|sp| sp.cleared);
+    if !location && !scale && moved.is_empty() {
+        return None;
+    }
+    let level_text = |levels: &[&(f64, f64, f64, f64)]| -> String {
+        levels
+            .iter()
+            .take(MAX_LEVELS_REPORTED)
+            .map(|(v, pg, pr, dd)| {
+                format!(
+                    "{} is {:.1}% of the group against {:.1}% ({:+.1} points)",
+                    crate::fmt_float(*v),
+                    100.0 * pg,
+                    100.0 * pr,
+                    100.0 * dd
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let spread_text = |sp: &Spread| -> String {
+        format!(
+            "{} spread in the group: mean absolute deviation from the median {} against {} ({:.2}x)",
+            if sp.ratio > 1.0 { "more" } else { "less" },
+            crate::fmt_float(sp.group),
+            crate::fmt_float(sp.rest),
+            sp.ratio,
+        )
+    };
+    let (claim, rank, score) = if location {
+        let mut claim = format!(
+            "{name} averages {} in the group ({}; {} rows) against {} in the other {} rows — a difference of {}, {} pooled standard deviations (medians {} against {})",
+            crate::fmt_float(gs.mean),
+            ctx.group_def,
+            gs.n,
+            crate::fmt_float(rs.mean),
+            rs.n,
+            crate::fmt_float(diff),
+            crate::fmt_float(d.abs()),
+            crate::fmt_float(gs.median),
+            crate::fmt_float(rs.median),
+        );
+        if let Some(sp) = spread.as_ref().filter(|sp| sp.cleared) {
+            claim.push_str(&format!("; {}", spread_text(sp)));
+        }
+        let rank = (d.abs() / 2.0).min(1.0);
+        (claim, rank, 0.5 + 0.225 * d.abs().min(2.0))
+    } else {
+        // The centre did not move: say so first, then how the
+        // distribution changed.
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(sp) = spread.as_ref().filter(|sp| sp.cleared) {
+            parts.push(spread_text(sp));
+        }
+        if !moved.is_empty() {
+            parts.push(level_text(&moved));
+        }
+        let claim = format!(
+            "{name} differs in shape, not centre, in the group ({}; {} rows) against the other {} rows: means {} against {} and medians {} against {} ({:.2} pooled standard deviations apart), but {}",
+            ctx.group_def,
+            gs.n,
+            rs.n,
+            crate::fmt_float(gs.mean),
+            crate::fmt_float(rs.mean),
+            crate::fmt_float(gs.median),
+            crate::fmt_float(rs.median),
+            d.abs(),
+            parts.join("; "),
+        );
+        let spread_rank = spread
+            .as_ref()
+            .filter(|sp| sp.cleared)
+            .map(|sp| ((sp.ratio.max(1.0 / sp.ratio) - 1.0) / 1.0).min(1.0))
+            .unwrap_or(0.0);
+        let share_rank = moved
+            .first()
+            .map(|l| (l.3.abs() / 0.5).min(1.0))
+            .unwrap_or(0.0);
+        let rank = spread_rank.max(share_rank);
+        (claim, rank, 0.5 + 0.4 * rank)
+    };
     Some((rank, ctx.finding(name, claim, score, metrics)))
+}
+
+struct Spread {
+    group: f64,
+    rest: f64,
+    ratio: f64,
+    cleared: bool,
+}
+
+/// The Brown-Forsythe scale contrast: each side's mean absolute
+/// deviation from its own median, compared by ratio and by Welch's
+/// standard error of the difference. Robust to heavy tails, unlike
+/// a ratio of standard deviations.
+fn spread_contrast(g: &[f64], r: &[f64]) -> Option<Spread> {
+    let abs_dev = |v: &[f64]| -> Vec<f64> {
+        let med = summarize(v.to_vec()).median;
+        v.iter().map(|x| (x - med).abs()).collect()
+    };
+    let gs = summarize(abs_dev(g));
+    let rs = summarize(abs_dev(r));
+    if gs.mean <= 0.0 || rs.mean <= 0.0 {
+        return None;
+    }
+    let ratio = gs.mean / rs.mean;
+    let se = (gs.sd * gs.sd / gs.n as f64 + rs.sd * rs.sd / rs.n as f64).sqrt();
+    let cleared =
+        ratio.max(1.0 / ratio) >= SCALE_RATIO_MIN && (gs.mean - rs.mean).abs() >= SUPPORT_Z * se;
+    Some(Spread {
+        group: gs.mean,
+        rest: rs.mean,
+        ratio,
+        cleared,
+    })
+}
+
+/// For a numeric column with at most MAX_NUMERIC_LEVELS distinct
+/// values, the levels whose share differs between the sides under
+/// the categorical bars: (value, group share, rest share,
+/// difference), largest movement first. Empty otherwise.
+fn level_shares(g: &[f64], r: &[f64]) -> Vec<(f64, f64, f64, f64)> {
+    let mut counts: BTreeMap<u64, (f64, usize, usize)> = BTreeMap::new();
+    for (side, vals) in [(0, g), (1, r)] {
+        for &v in vals {
+            let e = counts.entry(v.to_bits()).or_insert((v, 0, 0));
+            if side == 0 {
+                e.1 += 1;
+            } else {
+                e.2 += 1;
+            }
+            if counts.len() > MAX_NUMERIC_LEVELS {
+                return Vec::new();
+            }
+        }
+    }
+    let (n_g, n_r) = (g.len(), r.len());
+    let mut out: Vec<(f64, f64, f64, f64)> = counts
+        .values()
+        .filter_map(|&(v, cg, cr)| {
+            let p_g = cg as f64 / n_g as f64;
+            let p_r = cr as f64 / n_r as f64;
+            let diff = p_g - p_r;
+            let se = share_se(cg, n_g, cr, n_r);
+            (diff.abs() >= SHARE_EFFECT_MIN && diff.abs() >= SUPPORT_Z * se)
+                .then_some((v, p_g, p_r, diff))
+        })
+        .collect();
+    out.sort_by(|a, b| b.3.abs().total_cmp(&a.3.abs()).then(a.0.total_cmp(&b.0)));
+    out
 }
 
 fn boolean_contrast(ctx: &Ctx, ci: usize) -> Option<(f64, Finding)> {
@@ -566,7 +736,7 @@ pub fn group_contrast(
     scored.truncate(MAX_FINDINGS);
     let findings: Vec<Finding> = scored.into_iter().map(|(_, f)| f).collect();
     let mut detail = format!(
-        "group {}: {group_rows} rows against {rest_rows} rest rows{}; {evaluated} columns evaluated, {cleared} contrasts cleared the reporting bars (numeric |d| >= 0.5, share differences >= 0.10, each at least 3 standard errors), {} reported (cap {MAX_FINDINGS})",
+        "group {}: {group_rows} rows against {rest_rows} rest rows{}; {evaluated} columns evaluated, {cleared} contrasts cleared the reporting bars (numeric |d| >= 0.5 or a spread ratio >= 1.25, share differences >= 0.10, each at least 3 standard errors), {} reported (cap {MAX_FINDINGS})",
         ctx.group_def,
         if unassigned > 0 {
             format!(" ({unassigned} rows with no group value excluded from both sides)")

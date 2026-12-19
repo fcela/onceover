@@ -221,3 +221,60 @@ def test_uniform_contrast_reports_no_interaction():
             hints={"contrast": {"column": "treated", "value": 1}},
         )
         assert _interactions(report) == [], [f["claim"] for f in report.findings]
+
+
+def _polarized(seed: int = 7, n: int = 4000) -> pl.DataFrame:
+    # Issue #500: a 1-5 satisfaction score whose two extremes double
+    # under the program while the mean and median stay put.
+    import random
+
+    rng = random.Random(seed)
+    program, score = [], []
+    for _ in range(n):
+        p = rng.randrange(2)
+        if p == 0:
+            z = rng.gauss(0, 1)
+        else:
+            z = rng.gauss(1.2 if rng.random() < 0.5 else -1.2, 0.8)
+        program.append(p)
+        score.append(1 + sum(z > c for c in (-1.2, -0.4, 0.4, 1.2)))
+    return pl.DataFrame({"program": program, "satisfaction": score})
+
+
+def _contrasts(report) -> list:
+    return [f for f in report.findings if f.get("type") == "group_contrast"]
+
+
+def test_polarization_with_an_unchanged_centre_is_stated():
+    report = onceover.profile(
+        _polarized(), target="satisfaction", hints={"contrast": ("program", 1)}
+    )
+    (hit,) = _contrasts(report)
+    m = hit["evidence"][0]["metrics"]
+    assert abs(m["effect_size"]) < 0.2
+    assert m["spread_cleared"] and m["spread_ratio"] > 1.25
+    moved = {lvl["level"]: lvl["difference"] for lvl in m["levels"]}
+    assert moved[1.0] > 0.10 and moved[5.0] > 0.10
+    assert "shape, not centre" in hit["claim"]
+
+
+def test_narrower_group_is_stated_as_less_spread():
+    import random
+
+    rng = random.Random(11)
+    rows = [(1, rng.gauss(50, 4)) for _ in range(1500)]
+    rows += [(0, rng.gauss(50, 10)) for _ in range(1500)]
+    df = pl.DataFrame(rows, schema=["treated", "y"], orient="row")
+    (hit,) = _contrasts(onceover.profile(df, hints={"contrast": ("treated", 1)}))
+    m = hit["evidence"][0]["metrics"]
+    assert m["spread_ratio"] < 0.8
+    assert "less spread in the group" in hit["claim"]
+
+
+def test_same_distribution_on_both_sides_stays_quiet():
+    import random
+
+    rng = random.Random(13)
+    rows = [(rng.randrange(2), rng.choice([1, 2, 3, 3, 4, 5])) for _ in range(4000)]
+    df = pl.DataFrame(rows, schema=["arm", "score"], orient="row")
+    assert _contrasts(onceover.profile(df, hints={"contrast": ("arm", 1)})) == []
