@@ -390,22 +390,6 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
         } else if row_duplicates {
             key.insert(0, "scope:rows".to_string());
         }
-        if str_field(f, "type") == Some("outcome_contrast") {
-            if let Some(first_ev) = f
-                .get("evidence")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-            {
-                if let Some(grouping) = first_ev
-                    .get("metrics")
-                    .and_then(|m| str_field(m, "grouping_column"))
-                {
-                    if !grouping.is_empty() && !cols.iter().any(|c| c == grouping) {
-                        key.push(format!("calendar:{grouping}"));
-                    }
-                }
-            }
-        }
         // A missing-values statement on the designated target that
         // names a pattern (missing on 31% of the control arm against
         // 15% of the treated) relates the gap to another column.
@@ -425,6 +409,22 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
                 .is_some_and(|p| p != "co_missing")
             {
                 key.insert(0, "missing:pattern".to_string());
+            }
+        }
+        if str_field(f, "type") == Some("outcome_contrast") {
+            if let Some(first_ev) = f
+                .get("evidence")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+            {
+                if let Some(grouping) = first_ev
+                    .get("metrics")
+                    .and_then(|m| str_field(m, "grouping_column"))
+                {
+                    if !grouping.is_empty() && !cols.iter().any(|c| c == grouping) {
+                        key.push(format!("calendar:{grouping}"));
+                    }
+                }
             }
         }
         if let Some(&slot) = by_key.get(&key) {
