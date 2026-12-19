@@ -76,3 +76,74 @@ def test_scattered_far_value_is_quiet():
 def test_constant_column_is_quiet():
     report = onceover.profile(pl.DataFrame({"x": [7.5] * 500}))
     assert _hits(report) == []
+
+
+# Issue #495: 0 is an ordinary value of an integer code range. In a
+# frame sorted by the column every value sits in a narrow row window,
+# so the first id is not a missing-data code.
+
+
+def test_first_id_of_a_sorted_entity_column_is_quiet():
+    rng = random.Random(7)
+    clinic = [c for c in range(60) for _ in range(80)]
+    program = {c: rng.randrange(2) for c in range(60)}
+    df = pl.DataFrame(
+        {
+            "clinic_id": clinic,
+            "patient_id": list(range(4800)),
+            "clinic_program": [program[c] for c in clinic],
+            "risk_score": [rng.gauss(0, 1) for _ in range(4800)],
+            "outcome": [rng.gauss(0, 1) for _ in range(4800)],
+        }
+    )
+    report = onceover.profile(df, target="outcome", hints={"entity": "clinic_id"})
+    assert _hits(report) == []
+
+
+def test_first_level_of_sorted_groups_with_uneven_sizes_is_quiet():
+    # #501: region 0 of 40 sorted regions holding 60-400 rows each.
+    rng = random.Random(11)
+    region = [r for r in range(40) for _ in range(rng.randrange(60, 400))]
+    report = onceover.profile(pl.DataFrame({"region": region}))
+    assert _hits(report) == []
+
+
+def test_indicator_block_is_quiet():
+    # #509: a 0/1 period indicator, 1 on the last quarter of the rows.
+    post = [0] * 3000 + [1] * 1000
+    rng = random.Random(3)
+    report = onceover.profile(
+        pl.DataFrame({"post": post, "y": [rng.gauss(0, 1) for _ in range(4000)]})
+    )
+    assert _hits(report) == []
+
+
+def test_zero_block_among_scattered_counts_fires():
+    # The zero rule still holds when 0 is concentrated in a window
+    # while its neighbouring values are spread over the rows.
+    rng = random.Random(1)
+    vals = [rng.randrange(1, 20) for _ in range(3000)]
+    for i in range(200, 500):
+        vals[i] = 0
+    hits = _hits(onceover.profile(pl.DataFrame({"count": vals})))
+    assert len(hits) == 1
+    assert hits[0]["evidence"][0]["metrics"]["value"] == 0.0
+
+
+def test_zero_far_below_an_integer_range_fires():
+    rng = random.Random(2)
+    vals = [rng.randrange(18, 90) for _ in range(3000)]
+    for i in range(1000, 1100):
+        vals[i] = 0
+    hits = _hits(onceover.profile(pl.DataFrame({"age": vals})))
+    assert len(hits) == 1
+    assert hits[0]["evidence"][0]["metrics"]["value"] == 0.0
+
+
+def test_negative_code_in_a_sorted_id_column_fires():
+    ids = [c for c in range(60) for _ in range(80)]
+    for i in range(2000, 2100):
+        ids[i] = -1
+    hits = _hits(onceover.profile(pl.DataFrame({"account_id": ids})))
+    assert len(hits) == 1
+    assert hits[0]["evidence"][0]["metrics"]["value"] == -1.0
