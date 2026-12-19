@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const CARD_QUANTITIES: [&str; 4] = ["n", "null_count", "null_fraction", "distinct"];
-const CARD_NUMERIC_QUANTITIES: [&str; 3] = ["mean", "min", "max"];
+const CARD_NUMERIC_QUANTITIES: [&str; 6] = ["mean", "std", "min", "q50", "max", "zeros"];
 
 /// Resolve a stable ID or short report-local handle (`"f1"`, `"g1"`) to
 /// `(is_grouped, index)` into `findings` or `grouped_findings`.
@@ -148,7 +148,12 @@ pub fn select_findings_value(data: &Value, filter: &SelectFilter<'_>) -> Vec<Val
     out
 }
 
-fn quantity_change(before: &Value, after: &Value) -> Value {
+/// `relative` is (after - before) / before. It is stated for counts
+/// and shares, and for a numeric statistic only when the column is on a
+/// ratio scale (no negative values in either profile): a location that
+/// crosses or sits near zero has no meaningful ratio (a mean moving from
+/// 0.02 to 1.19 is not "58 times larger").
+fn quantity_change(before: &Value, after: &Value, ratio_scale: bool) -> Value {
     let mut entry = Map::new();
     entry.insert("before".into(), before.clone());
     entry.insert("after".into(), after.clone());
@@ -159,7 +164,7 @@ fn quantity_change(before: &Value, after: &Value) -> Value {
         } else {
             entry.insert("delta".into(), json!(a - b));
         }
-        if b != 0.0 {
+        if ratio_scale && b != 0.0 {
             entry.insert("relative".into(), json!((a - b) / b));
         }
     }
@@ -172,16 +177,38 @@ fn card_changes(base_card: &Value, other_card: &Value) -> Map<String, Value> {
         let before = base_card.get(key).unwrap_or(&Value::Null);
         let after = other_card.get(key).unwrap_or(&Value::Null);
         if before != after {
-            changes.insert(key.into(), quantity_change(before, after));
+            changes.insert(key.into(), quantity_change(before, after, true));
         }
     }
     let base_stats = base_card.get("numeric_stats");
     let other_stats = other_card.get("numeric_stats");
+    let stat = |s: Option<&Value>, k: &str| s.and_then(|s| s.get(k)).and_then(Value::as_f64);
+    let ratio_scale = [base_stats, other_stats]
+        .iter()
+        .all(|s| stat(*s, "min").is_some_and(|m| m >= 0.0));
     for key in CARD_NUMERIC_QUANTITIES {
         let before = base_stats.and_then(|s| s.get(key)).unwrap_or(&Value::Null);
         let after = other_stats.and_then(|s| s.get(key)).unwrap_or(&Value::Null);
         if before != after {
-            changes.insert(key.into(), quantity_change(before, after));
+            // A spread or a count of zeros is a ratio-scale quantity
+            // whatever the column's sign.
+            let ratio = ratio_scale || matches!(key, "std" | "zeros");
+            changes.insert(key.into(), quantity_change(before, after, ratio));
+        }
+    }
+    // The mean shift in pooled standard deviations: the scale-free size
+    // of a location change, comparable across columns.
+    if let (Some(mb), Some(ma), Some(sb), Some(sa)) = (
+        stat(base_stats, "mean"),
+        stat(other_stats, "mean"),
+        stat(base_stats, "std"),
+        stat(other_stats, "std"),
+    ) {
+        let pooled = ((sb * sb + sa * sa) / 2.0).sqrt();
+        if pooled > 0.0 && mb != ma {
+            if let Some(Value::Object(m)) = changes.get_mut("mean") {
+                m.insert("standardized".into(), json!((ma - mb) / pooled));
+            }
         }
     }
     changes

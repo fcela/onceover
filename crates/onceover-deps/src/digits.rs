@@ -9,7 +9,15 @@
 //!   1/U share a smooth recording implies, zeros reported
 //!   separately (0 is a multiple of every unit and would swamp
 //!   the test). The largest unit whose pile clears 3x the
-//!   baseline at z >= 6 is reported.
+//!   baseline at z >= 6 is reported. The 1/U baseline needs the
+//!   unit to be small against the range (at least 20 units), so a
+//!   column under 200 in magnitude is never tested at 10 that way.
+//!   Those columns (cigarettes per day, hours, ages) get a local
+//!   test instead (issue #503): the count on the nonzero multiples
+//!   of 10, and on the odd multiples of 5, against the count their
+//!   neighbours one and two units away imply, so the null is the
+//!   column's own density rather than a flat 1/U share. A smooth
+//!   count distribution matches its neighbours and stays quiet.
 //! - **Terminal-digit preference**: the last-digit distribution
 //!   of integer-valued columns against the digits the column's
 //!   value grid can end in (chi-square, df = attainable digits
@@ -125,7 +133,7 @@ fn digit_column(name: &str, col: &TypedCol) -> Option<(Vec<Finding>, bool)> {
     {
         let distinct: std::collections::HashSet<i64> = vals.iter().map(|v| *v as i64).collect();
         if distinct.len() >= MIN_DISTINCT {
-            let heaped = heaping(name, &vals, &mut out);
+            let heaped = heaping(name, &vals, &mut out) || local_heaping(name, &vals, &mut out);
             if !heaped {
                 terminal_digit(name, &vals, &mut out);
             }
@@ -215,6 +223,137 @@ fn heaping(name: &str, vals: &[f64], out: &mut Vec<Finding>) -> bool {
         return true;
     }
     false
+}
+
+/// Local-density heaping for integer columns too narrow for the 1/U
+/// test at 10 (|x| < 200). For a set of heap points H (the nonzero
+/// multiples of 10, then the odd multiples of 5), the observed count
+/// on H is compared with the count the neighbours at +-1 and +-2
+/// imply: for each heap point the mean count of those four values.
+/// Fires when the observed count is at least LOCAL_HEAP_RATIO times
+/// the implied count at z >= 6 (Poisson). Multiples of 5 are stated
+/// when the odd multiples heap too, else multiples of 10.
+const LOCAL_HEAP_RATIO: f64 = 3.0;
+const LOCAL_HEAP_MAX_ABS: u64 = 200;
+
+fn local_heaping(name: &str, vals: &[f64], out: &mut Vec<Finding>) -> bool {
+    let ints: Vec<i64> = vals.iter().map(|v| *v as i64).collect();
+    let max_abs = ints.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    if max_abs >= LOCAL_HEAP_MAX_ABS {
+        return false;
+    }
+    let nonzero = ints.iter().filter(|&&v| v != 0).count();
+    if nonzero < MIN_VALUES {
+        return false;
+    }
+    let lo = *ints.iter().min().unwrap();
+    let hi = *ints.iter().max().unwrap();
+    let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
+    for &v in &ints {
+        *counts.entry(v).or_default() += 1;
+    }
+    let count = |v: i64| counts.get(&v).copied().unwrap_or(0) as f64;
+    // Observed and implied counts over the heap points whose four
+    // neighbours lie inside the observed range.
+    let test = |is_point: &dyn Fn(i64) -> bool| -> (f64, f64, Vec<i64>) {
+        let (mut obs, mut exp) = (0.0f64, 0.0f64);
+        let mut points = Vec::new();
+        for m in (lo + 2)..=(hi - 2) {
+            if m == 0 || !is_point(m) {
+                continue;
+            }
+            obs += count(m);
+            exp += (count(m - 2) + count(m - 1) + count(m + 1) + count(m + 2)) / 4.0;
+            points.push(m);
+        }
+        (obs, exp, points)
+    };
+    let fires = |obs: f64, exp: f64| {
+        obs >= LOCAL_HEAP_RATIO * exp.max(1.0) && (obs - exp) / exp.max(1.0).sqrt() >= 6.0
+    };
+    let (obs10, exp10, pts10) = test(&|m| m % 10 == 0);
+    let (obs5, exp5, pts5) = test(&|m| m % 5 == 0 && m % 10 != 0);
+    let tens = fires(obs10, exp10);
+    let fives = fires(obs5, exp5);
+    if !tens && !fives {
+        return false;
+    }
+    let n = ints.len() as f64;
+    let (unit, obs, exp, mut points) = if tens && fives {
+        let mut p = pts10.clone();
+        p.extend(pts5);
+        (5i64, obs10 + obs5, exp10 + exp5, p)
+    } else if tens {
+        (10, obs10, exp10, pts10.clone())
+    } else {
+        (5, obs5, exp5, pts5)
+    };
+    let share = ints.iter().filter(|&&v| v != 0 && v % unit == 0).count() as f64 / n;
+    let share10 = ints.iter().filter(|&&v| v != 0 && v % 10 == 0).count() as f64 / n;
+    let z = (obs - exp) / exp.max(1.0).sqrt();
+    points.sort_by(|a, b| count(*b).total_cmp(&count(*a)).then(a.cmp(b)));
+    let top: Vec<(i64, f64)> = points.iter().take(3).map(|&m| (m, count(m) / n)).collect();
+    let top_text = top
+        .iter()
+        .map(|(m, sh)| format!("{} ({:.1}%)", m, 100.0 * sh))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let tens_text = if unit == 5 {
+        format!("; multiples of 10 hold {:.1}%", 100.0 * share10)
+    } else {
+        String::new()
+    };
+    let zeros = ints.iter().filter(|&&v| v == 0).count() as f64 / n;
+    out.push(Finding::new(
+        Pattern::Heaping,
+        BTreeMap::from([("column".into(), json!(name))]),
+        format!(
+            "column {} heaps on multiples of {}: {:.1}% of values sit on nonzero multiples of {}{}; the values one and two units away imply {:.0} rows on those points and {:.0} are there ({:.1}x, z = {:.1}); the largest heaps are {}",
+            name,
+            unit,
+            100.0 * share,
+            unit,
+            tens_text,
+            exp,
+            obs,
+            obs / exp.max(1.0),
+            z,
+            top_text,
+        ),
+        EvidenceBasis::Measured,
+        0.5,
+        BTreeMap::from([
+            ("unit".into(), json!(unit)),
+            ("share_divisible".into(), json!(share)),
+            ("share_divisible_10".into(), json!(share10)),
+            ("share_baseline".into(), json!(exp / n)),
+            ("heap_count".into(), json!(obs)),
+            ("neighbour_count".into(), json!(exp)),
+            ("z".into(), json!(z)),
+            ("zero_share".into(), json!(zeros)),
+            (
+                "heap_points".into(),
+                json!(top
+                    .iter()
+                    .map(|(m, sh)| json!({"value": m, "share": sh}))
+                    .collect::<Vec<_>>()),
+            ),
+            (
+                "method".into(),
+                json!("local density: the count on the nonzero multiples of 10 and on the odd multiples of 5 within the range against the mean count of the values one and two units away from each; fires at >= 3x and z >= 6; multiples of 5 when both sets heap; for integer columns with |x| < 200, where the 1/unit share test cannot run at 10"),
+            ),
+        ]),
+        Some(
+            "values were estimated or rounded to this unit before recording; shares above or below a heap point (a threshold at 20) are distorted by the rounding, more than the mean is"
+                .into(),
+        ),
+        Method::new(
+            "digit_fingerprints",
+            "local_heaping_scan",
+            "heap-point counts vs their neighbours' counts (onceover v0.1)",
+        ),
+    ));
+    true
 }
 
 fn gcd(mut a: u64, mut b: u64) -> u64 {

@@ -436,7 +436,7 @@ fn pct(rate: f64) -> String {
     }
 }
 
-fn group_int(v: usize) -> String {
+pub(crate) fn group_int(v: usize) -> String {
     let digits = v.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
