@@ -1,6 +1,9 @@
 """Report diff mode and digest rollup exemplars (issue #27)."""
 
+import random
+
 import polars as pl
+import pytest
 
 import onceover
 
@@ -165,3 +168,71 @@ def test_diff_columns_do_not_depend_on_budget():
     assert cols["added"] == [] and cols["removed"] == []
     assert cols["retyped"] == [] and cols["changed"] == []
     assert cols["unchanged"] == frame.width
+
+
+def _two_populations():
+    # Issue #502: a source and a target population, x shifted by 1.2 SD.
+    rng = random.Random(11)
+    src = pl.DataFrame(
+        {"x": [round(rng.gauss(0, 1), 3) for _ in range(3000)], "pop": ["source"] * 3000}
+    )
+    tgt = pl.DataFrame(
+        {"x": [round(rng.gauss(1.2, 1), 3) for _ in range(2000)], "pop": ["target"] * 2000}
+    )
+    return src, tgt
+
+
+def test_combined_profile_digest_states_the_population_shift():
+    # The duplicate rows over (x, pop) are a statement about rows, not a
+    # relation between x and pop: they must not hide the contrast in the
+    # digest of a two-column frame.
+    src, tgt = _two_populations()
+    report = onceover.profile(pl.concat([src, tgt]), hints={"contrast": ("pop", "target")})
+    digest = report.to_digest(8000)
+    assert "duplicate row" in digest
+    assert "pooled standard deviations" in digest
+
+
+def test_diff_mean_crossing_zero_has_no_relative_change():
+    src, tgt = _two_populations()
+    mean = onceover.profile(src.drop("pop")).diff(onceover.profile(tgt.drop("pop")))
+    (entry,) = mean["columns"]["changed"]
+    shift = entry["changes"]["mean"]
+    assert "relative" not in shift
+    assert 1.1 < shift["standardized"] < 1.35
+    # A count keeps its relative change.
+    assert entry["changes"]["n"]["relative"] == pytest.approx(-1 / 3)
+
+
+def test_diff_relative_change_on_a_ratio_scale():
+    a = onceover.profile(pl.DataFrame({"amt": [10.0, 20.0, 30.0, 40.0] * 25}))
+    b = onceover.profile(pl.DataFrame({"amt": [20.0, 40.0, 60.0, 80.0] * 25}))
+    (entry,) = a.diff(b)["columns"]["changed"]
+    assert entry["changes"]["mean"]["relative"] == pytest.approx(1.0)
+
+
+def test_diff_rejects_a_dataframe_with_a_type_error():
+    src, tgt = _two_populations()
+    with pytest.raises(TypeError, match="profile reports"):
+        onceover.profile(src).diff(tgt)
+
+
+def test_support_saturation_statement_does_not_hide_a_relation():
+    # Issue #500's data: two low-cardinality columns realising all 10
+    # combinations. The repeats are stated as a support-saturation
+    # statement over both columns, which is about rows, not about how
+    # the columns relate, and must not hide the association.
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(7)
+    n = 4000
+    program = rng.integers(0, 2, n)
+    latent = np.where(
+        program == 0,
+        rng.normal(0, 1, n),
+        np.where(rng.random(n) < 0.5, rng.normal(1.2, 0.8, n), rng.normal(-1.2, 0.8, n)),
+    )
+    score = np.digitize(latent, [-1.2, -0.4, 0.4, 1.2]) + 1
+    df = pl.DataFrame({"program": program, "satisfaction": score})
+    digest = onceover.profile(df, target="satisfaction").to_digest(8000)
+    assert "possible combinations" in digest
+    assert "program and satisfaction" in digest

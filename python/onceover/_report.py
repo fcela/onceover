@@ -204,6 +204,12 @@ class ProfileReport:
         return _json.loads(_select_from_json(_json.dumps(self.data), **kw))
 
     def diff(self, other) -> dict:
+        if not isinstance(other, ProfileReport):
+            raise TypeError(
+                "diff() compares two profile reports; got "
+                f"{type(other).__name__}. Profile the other table first: "
+                "report.diff(onceover.profile(other_df))"
+            )
         if self._has_native() and other._has_native():
             return _json.loads(self._native.diff(other._native))
         return _json.loads(
