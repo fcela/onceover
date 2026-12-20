@@ -925,9 +925,10 @@ A group contrast (`associations` category, type `group_contrast`)
 answers a different question from the pair screens: how one
 declared subset of the rows differs from the rest of the table.
 The caller declares the group through `hints.contrast` — either
-`{"column": <boolean column>}` (the true rows) or
-`{"column": <column>, "value": <scalar>}` (the rows where the
-column equals the value). The `group_contrast` detector is in
+`{"column": <boolean column>}` (the true rows; a 0/1 column's 1
+rows), `{"column": <column>, "value": <scalar>}` (the rows where
+the column equals the value), or the short forms `"<column>"` and
+`["<column>", <scalar>]`. The `group_contrast` detector is in
 the default set with the `hints` trigger: without a declaration it records a skipped coverage
 entry, and a declaration that cannot name two populations (an
 unknown column, a value of a kind the column cannot hold, an
