@@ -1815,6 +1815,28 @@ The default set has 31 of the 49 registered detectors; the other 18 run only whe
 | `entity_fingerprints` | `associations`, `anomalies`, `concentration`, `changes` | `on_request` | `always` | — | Entity groups, continuums, misfits, specialists, and drift by dimension or pair, using row counts or declared weights |
 <!-- /generated:detectors -->
 
+### Repeated rows that are pattern counts
+
+Exact duplicate rows are stated as a `duplicate_rows` statement
+unless the compared columns allow too few distinct rows for repeats
+to mean anything. Besides the case where at least 90% of a support
+no larger than the table is realised, the repeats are now also
+forced when the support is a tenth of the row count or less, so that
+each possible row would appear ten times over: capture histories
+over three lists with a size class have 16 possible rows, and 5,550
+rows of them repeat whatever the data. Such a table is stated as the
+`support_saturation` cardinality statement, out of the list of
+problems.
+
+When the support is at most 64 and some combinations never occur,
+the statement names them, with `absent_combinations` in the
+evidence. When they are one set of values on some columns under
+every value of the rest, it says so once: capture data has no row
+where every list is 0, whatever the size class. Associations among
+the compared columns are then measured on rows selected by that
+absence (a capture on one list makes a capture on another look less
+likely), and the statement says so.
+
 ### Entity fingerprints
 
 Name `entity_fingerprints` in `detectors` to compare entity mixes on
