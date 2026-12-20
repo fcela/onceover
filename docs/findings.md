@@ -1583,6 +1583,29 @@ presents with the relations, not with the column-structure statements.
 The digest states the grouped count in its header and appends the
 grouped ids to the lead's rolled line.
 
+### What an exact linear identity implies
+
+An exact multi-term identity among three or more columns, with no
+violating row, now says what it means for reading those columns, with
+the kind under `consequence` in the evidence:
+
+- `composition`: a linear combination in which the target and every
+  term have the same coefficient and a constant remains, such as four
+  shares adding up to 1. None can rise without the others falling, so
+  negative associations among them are partly forced, and a model
+  cannot use all of them at once.
+- `total_of_parts`: a sum form in which the target is the plain total
+  of its terms. A model that uses the total beside all its parts
+  cannot tell their effects apart.
+- `linear_tie`: any other exact sum, difference or linear
+  combination, such as cohort = period - age. A model that uses all
+  of the columns cannot tell their separate linear effects apart;
+  only combinations are estimable, and dividing an effect among them
+  needs a constraint from outside the data.
+
+Products, ratios, near identities and identities with violating rows
+carry no such sentence.
+
 ## Declared expectations
 
 Callers can declare structure the profiler cannot infer, through the
