@@ -193,7 +193,7 @@ upgrades a statement to an exact constraint.
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
 | `reversal` | `conditioned_association` | The pooled association reverses direction within every usable level of the stratifier. |
-| `composition` | `conditioned_association` | A two-level column moves the numeric target the same way inside every level of a grouping while the pooled difference is at most half as large, because the grouping's levels hold different shares of rows in the two groups. |
+| `composition` | `conditioned_association` | A two-level column moves the numeric target the same way inside every compared level of a grouping while the pooled difference is at most half as large, because the grouping's levels hold different shares of rows in the two groups. |
 | `vanishing` | `conditioned_association` | The pooled association is absent within the stratifier's levels. |
 | `within_entity` | `conditioned_association` | The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels. |
 <!-- /generated:forms -->

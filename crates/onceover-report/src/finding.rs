@@ -520,7 +520,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
     FormSpec { form: "joint_extremes", finding_type: "statistical", definition: "Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
-    FormSpec { form: "composition", finding_type: "conditioned_association", definition: "A two-level column moves the numeric target the same way inside every level of a grouping while the pooled difference is at most half as large, because the grouping's levels hold different shares of rows in the two groups." },
+    FormSpec { form: "composition", finding_type: "conditioned_association", definition: "A two-level column moves the numeric target the same way inside every compared level of a grouping while the pooled difference is at most half as large, because the grouping's levels hold different shares of rows in the two groups." },
     FormSpec { form: "vanishing", finding_type: "conditioned_association", definition: "The pooled association is absent within the stratifier's levels." },
     FormSpec { form: "within_entity", finding_type: "conditioned_association", definition: "The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels." },
 ];

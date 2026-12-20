@@ -420,7 +420,7 @@ pub fn reclassification(
             format!("inside every level of {bn}")
         } else {
             format!(
-                "inside each of the {checked} levels of {bn} with at least {MIN_CELL} rows on each side ({} levels have fewer and are not compared)",
+                "inside each of the {checked} levels of {bn} with at least {MIN_CELL} rows on each side ({} levels are not compared)",
                 h.b_levels.len() - checked
             )
         };
@@ -494,7 +494,7 @@ pub fn reclassification(
             Method::new(
                 "reclassification",
                 "within_level_vs_pooled_difference",
-                "for each two-level column and each categorical column with 2 to 8 levels: the target's difference between the two groups inside every level with at least 10 rows on each side (levels covering at least 80% of the rows), pooled with inverse-variance weights; stated when every level's difference has the same sign, the pooled within-level difference is at least 4 standard errors and 0.2 target standard deviations from zero, the pooled-table difference is at most half of it, and a level's share moves by at least 0.10 between the groups (chi-square p at most 1e-6); for a two-level grouping, a numeric column that a single cut separates at 98% accuracy inside each group is reported with its cuts, and the change is read as rows moving across the cut only when the cut moves by at least 0.25 of the column's standard deviation; levels below 10 rows on a side are not compared and the claim then names the levels it covers (onceover v0.1)",
+                "for each two-level column and each categorical column with 2 to 8 levels: the target's difference between the two groups inside every level with at least 10 rows on each side (levels covering at least 80% of the rows), pooled with inverse-variance weights; stated when every level's difference has the same sign, the pooled within-level difference is at least 4 standard errors and 0.2 target standard deviations from zero, the pooled-table difference is at most half of it, and a level's share moves by at least 0.10 between the groups (chi-square p at most 1e-6); for a two-level grouping, a numeric column that a single cut separates at 98% accuracy inside each group is reported with its cuts, and the change is read as rows moving across the cut only when the cut moves by at least 0.25 of the column's standard deviation; levels below 10 rows on a side or with no variance in the target are not compared and the claim then names the levels it covers (onceover v0.1)",
             ),
         );
         finding.specification.form = Some("composition".into());
