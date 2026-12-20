@@ -7,21 +7,30 @@
 //! nonrespondents, an administrative record), those values are the
 //! only evidence in the table about the missing ones. If they differ
 //! from the respondents' values, the missing values are probably not
-//! like the observed ones, and complete-case statistics, or an
-//! imputation that assumes the gaps are random given the other
-//! columns, are biased.
+//! like the observed ones, and complete-case statistics are biased.
 //!
 //! For each numeric column missing on 1% to 95% of rows, and each
 //! two-valued flag, the flag must nearly mark the gaps: the missing
 //! rate on one state is at least 50 points above the other. The
 //! column's observed values on the mostly-missing state (at least 20)
 //! are compared with those on the other (at least 20) by a Welch z,
-//! stated when it clears a Bonferroni bar over every column-by-flag
-//! test at a family alpha of 0.01 and the difference is at least 0.2
-//! pooled standard deviations. When another numeric column correlates
-//! with it (|r| at least 0.3 on the observed rows), the difference at
-//! the same value of that column is stated too, from a least-squares
-//! fit of the column on it and the flag.
+//! stated when it clears a Bonferroni bar over the column-by-flag
+//! pairs that pass those two filters (which use only where values are
+//! missing, not the values compared) at a family alpha of 0.01 and
+//! the difference is at least 0.2 pooled standard deviations.
+//!
+//! The statement says what was measured and no more. When another
+//! numeric column correlates with the column (|r| at least 0.3 on the
+//! observed rows), the difference at the same value of the most
+//! correlated one is stated with its 95% interval, from a
+//! least-squares fit of the column on it and the flag. That straight
+//! line on one column is a slice of "random given the observed
+//! columns", not the whole of it, so the claim names the column and
+//! says only one of three things: the interval excludes zero (that
+//! adjustment does not account for the difference), the interval lies
+//! inside plus or minus 0.2 pooled standard deviations (it does), or
+//! neither (the interval is too wide to say). With no such column, the claim says
+//! that the other columns were not checked.
 
 use std::collections::BTreeMap;
 
@@ -42,9 +51,9 @@ const MIN_D: f64 = 0.2;
 const MIN_COVARIATE_R: f64 = 0.3;
 /// Statements kept.
 const MAX_FINDINGS: usize = 3;
-/// An adjusted difference with |t| below this is read as explained
-/// by the adjusting column.
-const MATCH_T: f64 = 3.0;
+/// The two-sided 95% normal quantile, for the adjusted difference's
+/// interval.
+const Z95: f64 = 1.959_963_985;
 
 fn mean_var(v: &[f64]) -> (f64, f64) {
     let n = v.len() as f64;
@@ -249,23 +258,34 @@ pub fn observed_by_flag(table: &TypedTable, excluded: &[usize]) -> (Vec<Finding>
                 adjusted = Some((table.names[xc].clone(), gap, gse));
             }
         }
-        let adjusted_clause = adjusted
-            .as_ref()
-            .map(|(x, gap, gse)| format!("; {} at the same {x}, t {:.1}", signed(*gap), gap / gse))
-            .unwrap_or_default();
-        let explained = adjusted
-            .as_ref()
-            .is_some_and(|(_, gap, gse)| (gap / gse).abs() < MATCH_T);
-        let verdict = match &adjusted {
-            Some((x, _, _)) if explained => format!(
-                "If they stand for the missing ones, the missing values differ from the observed, so complete-case statistics of {cname} are biased; at the same {x} the difference is not distinguishable from zero, so the gaps look random given {x}"
-            ),
-            _ => format!(
-                "If they stand for the missing ones, the missing values differ from the observed, so complete-case statistics of {cname}, and imputation that treats its gaps as random given the other columns, are biased"
+        // What the one-column adjustment shows, scoped to that column.
+        let material = MIN_D * pooled;
+        let adjustment = match &adjusted {
+            Some((x, gap, gse)) => {
+                let (lo, hi) = (gap - Z95 * gse, gap + Z95 * gse);
+                let reading = if lo > 0.0 || hi < 0.0 {
+                    format!(", so a straight-line adjustment for {x} does not account for it")
+                } else if lo > -material && hi < material {
+                    format!(
+                        ", inside plus or minus {} (0.2 pooled standard deviations), so a straight-line adjustment for {x} accounts for it",
+                        fmt(material)
+                    )
+                } else {
+                    format!(", too wide to say whether {x} accounts for it")
+                };
+                format!(
+                    " At the same {x}, the column most correlated with {cname}, the difference is {} (95% interval {} to {}){reading}; other columns, and other forms of {x}, were not checked.",
+                    signed(*gap),
+                    signed(lo),
+                    signed(hi),
+                )
+            }
+            None => format!(
+                " No other numeric column correlates with {cname} at |r| of 0.3 or more on the observed rows, so this does not say whether other columns account for the difference."
             ),
         };
         let claim = format!(
-            "{cname} is missing on {:.0}% of rows where {fname} = {low_label} against {:.0}% where {fname} = {high_label}, and the {} values observed where {fname} = {low_label} average {} against {} where {fname} = {high_label} (difference {}, z {:.1}{adjusted_clause}). {verdict}",
+            "{cname} is missing on {:.0}% of rows where {fname} = {low_label} against {:.0}% where {fname} = {high_label}, and the {} values observed where {fname} = {low_label} average {} against {} where {fname} = {high_label} (difference {}, z {:.1}). If those values stand for the missing ones, the missing values differ from the observed ones, so complete-case statistics of {cname} are biased.{adjustment}",
             100.0 * t.rate_low,
             100.0 * t.rate_high,
             t.low_vals.len(),
@@ -293,6 +313,11 @@ pub fn observed_by_flag(table: &TypedTable, excluded: &[usize]) -> (Vec<Finding>
             metrics.insert("adjusted_for".into(), json!(x));
             metrics.insert("adjusted_difference".into(), json!(gap));
             metrics.insert("adjusted_se".into(), json!(gse));
+            metrics.insert(
+                "adjusted_interval".into(),
+                json!([gap - Z95 * gse, gap + Z95 * gse]),
+            );
+            metrics.insert("material_difference".into(), json!(material));
         }
         let finding = Finding::new(
             Pattern::MissingValues,
@@ -307,7 +332,7 @@ pub fn observed_by_flag(table: &TypedTable, excluded: &[usize]) -> (Vec<Finding>
             Method::new(
                 "missingness",
                 "observed_by_flag",
-                "observed values on the flag state where the column is mostly missing against the other state, Welch z at a Bonferroni bar (family alpha 0.01), and the flag's coefficient in a least-squares fit on the most correlated other numeric column (onceover v0.1)",
+                "observed values on the flag state where the column is mostly missing against the other state, Welch z at a Bonferroni bar over the column-by-flag pairs whose missing rates differ by at least 50 points and that have at least 20 observed values on each state (family alpha 0.01); the flag's coefficient, with its 95% interval, in a least-squares fit on the most correlated other numeric column, read against plus or minus 0.2 pooled standard deviations (onceover v0.1)",
             ),
         );
         hits.push((z.abs(), finding));
@@ -316,7 +341,7 @@ pub fn observed_by_flag(table: &TypedTable, excluded: &[usize]) -> (Vec<Finding>
     let found = hits.len();
     hits.truncate(MAX_FINDINGS);
     let clause = format!(
-        "observed values by response flag: {} column-by-flag comparisons, bar |z| >= {bar:.2}; {found} differ",
+        "observed values by response flag: {} column-by-flag pairs pass the missing-rate and observed-count filters (the Bonferroni family), bar |z| >= {bar:.2}; {found} differ",
         tests.len()
     );
     (hits.into_iter().map(|(_, f)| f).collect(), clause)

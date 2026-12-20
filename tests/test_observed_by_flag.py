@@ -54,15 +54,60 @@ def test_followup_values_unlike_respondents_are_stated():
     m = hit["evidence"][0]["metrics"]
     assert m["column"] == "income" and m["flag_column"] == "responded"
     assert m["difference"] > 5 and m["adjusted_for"] == "x"
-    assert m["adjusted_difference"] / m["adjusted_se"] > 3
-    assert "imputation that treats its gaps as random" in hit["claim"]
+    assert m["adjusted_interval"][0] > 0
+    assert "a straight-line adjustment for x does not account for it" in hit["claim"]
+    assert "other columns, and other forms of x, were not checked" in hit["claim"]
+    assert "random" not in hit["claim"]
     assert "values observed where responded = 0" in report.to_digest(4000)
 
 
-def test_gaps_random_given_x_are_said_to_be_so():
+def test_gaps_that_depend_on_x_are_accounted_for_within_a_bound():
     report = onceover.profile(_survey("x"))
     (hit,) = _observed(report)
-    assert "the gaps look random given x" in hit["claim"]
+    m = hit["evidence"][0]["metrics"]
+    lo, hi = m["adjusted_interval"]
+    assert -m["material_difference"] < lo and hi < m["material_difference"]
+    assert "a straight-line adjustment for x accounts for it" in hit["claim"]
+
+
+def test_gaps_that_depend_on_a_category_are_not_called_random():
+    # Income differs by region and the gaps depend on region only: no
+    # numeric column explains it, so the claim must not reach any
+    # conclusion about the other columns.
+    rng = random.Random(7)
+    effect = {"north": -12, "south": -4, "east": 4, "west": 12}
+    p_miss = {"north": 0.1, "south": 0.2, "east": 0.35, "west": 0.55}
+    rows = []
+    for i in range(8000):
+        region = rng.choice(list(effect))
+        y = 50 + effect[region] + rng.gauss(0, 8)
+        missing = rng.random() < p_miss[region]
+        follow = missing and rng.random() < 0.1
+        rows.append((i, region, rng.gauss(0, 1), y if (not missing or follow) else None, int(not missing)))
+    df = pl.DataFrame(rows, schema=["id", "region", "noise", "income", "responded"], orient="row")
+    (hit,) = _observed(onceover.profile(df))
+    assert "adjusted_for" not in hit["evidence"][0]["metrics"]
+    assert "does not say whether other columns account for the difference" in hit["claim"]
+    assert "random" not in hit["claim"] and "imputation" not in hit["claim"]
+
+
+def test_an_imprecise_adjusted_gap_is_not_read_as_explained():
+    # Few follow-ups: the adjusted gap's interval is wider than the
+    # materiality bound, so the claim says it cannot tell.
+    rng = random.Random(11)
+    rows = []
+    for i in range(8000):
+        x = rng.gauss(0, 1)
+        y = 50 + 20 * x + rng.gauss(0, 20)
+        missing = rng.random() < 1 / (1 + math.exp(-(-1.2 + 1.5 * x)))
+        follow = missing and rng.random() < 0.02
+        rows.append((i, x, y if (not missing or follow) else None, int(not missing)))
+    df = pl.DataFrame(rows, schema=["id", "x", "income", "responded"], orient="row")
+    (hit,) = _observed(onceover.profile(df))
+    m = hit["evidence"][0]["metrics"]
+    lo, hi = m["adjusted_interval"]
+    assert lo < 0 < hi and hi - lo > 2 * m["material_difference"]
+    assert "too wide to say whether x accounts for it" in hit["claim"]
 
 
 def test_random_gaps_state_nothing():
