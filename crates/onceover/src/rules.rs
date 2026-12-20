@@ -86,6 +86,9 @@ fn describe(p: &Predicate) -> String {
     format!("{column} {op} {}", p.value)
 }
 
+/// Conditional rate at which a rule is held to the support bar alone.
+const NEAR_EXACT_RATE: f64 = 0.95;
+
 pub fn evaluate_rules(
     table: &TypedTable,
     findings: &mut Vec<Finding>,
@@ -152,7 +155,21 @@ pub fn evaluate_rules(
             consequent += usize::from(b);
             joint += usize::from(a && b);
         }
-        if n < 30 || antecedent < policy.min_rule_antecedent || joint < policy.min_rule_support {
+        // A covering rule for a rare class that holds on (nearly) every
+        // matching row needs only the support bar: a selection rule on a
+        // rare flag (issue #499) matches few diagnostic rows, all of
+        // them. Other rules keep the antecedent bar, which keeps chance
+        // pockets out.
+        let rare_class = finding.evidence.iter().any(|e| {
+            e.metrics.get("rare_class").and_then(Value::as_bool) == Some(true)
+        });
+        let near_exact = rare_class
+            && antecedent > 0
+            && joint as f64 >= NEAR_EXACT_RATE * antecedent as f64;
+        if n < 30
+            || joint < policy.min_rule_support
+            || (antecedent < policy.min_rule_antecedent && !near_exact)
+        {
             return false;
         }
         let rate = joint as f64 / antecedent as f64;

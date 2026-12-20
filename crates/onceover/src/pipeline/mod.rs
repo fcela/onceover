@@ -268,5 +268,21 @@ pub(super) fn profile_inner(
     );
     drop(shared_encoding);
 
+    // On rows ordered along a declared axis, two drifting columns
+    // look related in levels (a random holdout keeps neighbouring
+    // rows on both sides) while their changes are unrelated.
+    let order_axis = prep
+        .declared_axis
+        .clone()
+        .or_else(|| cfg.hints.as_ref().and_then(|h| h.time.clone()));
+    if let Some(axis) = order_axis {
+        onceover_mines::shared_trend::qualify_shared_trend(
+            &table,
+            &axis,
+            &prep.effective_level_order,
+            &mut state.findings,
+        );
+    }
+
     finalize::finalize_report(state, &table, prep, encoding_sampled)
 }
