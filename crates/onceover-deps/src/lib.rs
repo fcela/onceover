@@ -3,6 +3,7 @@
 //! and sortedness checks.
 
 pub mod boundaries;
+pub mod bunching;
 pub mod content;
 pub mod digits;
 pub mod dupe;

@@ -271,6 +271,17 @@ pub fn outcome_account(
                 ),
             );
         }
+        // Values that wrap (hours around midnight) are read around
+        // the circle: unrolled about their circular mean, summarised,
+        // and shown back on the column's scale (issue #532).
+        let wrap = crate::circular::detect(&values);
+        let linear_mean = values.iter().sum::<f64>() / n as f64;
+        if let Some(w) = wrap {
+            for v in values.iter_mut() {
+                *v = w.unroll(*v);
+            }
+        }
+        let show = |v: f64| fmt_float(wrap.map_or(v, |w| w.show(v)));
         values.sort_by(|a, b| a.total_cmp(b));
         let mean = values.iter().sum::<f64>() / n as f64;
         let median = median_sorted(&values);
@@ -282,22 +293,50 @@ pub fn outcome_account(
             .as_ref()
             .map(|u| format!(" (in {u})"))
             .unwrap_or_default();
-        let claim = format!(
-            "The designated outcome '{target_name}' is numeric{unit_clause}: median {}, mean {}, middle half {} to {}, range {} to {}, over {} values{}.",
-            fmt_float(median),
-            fmt_float(mean),
-            fmt_float(q1),
-            fmt_float(q3),
-            fmt_float(min),
-            fmt_float(max),
-            n,
-            if missing > 0 {
-                format!(" ({missing} missing)")
-            } else {
-                String::new()
-            },
-        );
-        let metrics: BTreeMap<String, Value> = BTreeMap::from([
+        let missing_clause = if missing > 0 {
+            format!(" ({missing} missing)")
+        } else {
+            String::new()
+        };
+        let claim = match wrap {
+            None => format!(
+                "The designated outcome '{target_name}' is numeric{unit_clause}: median {}, mean {}, middle half {} to {}, range {} to {}, over {} values{}.",
+                show(median),
+                show(mean),
+                show(q1),
+                show(q3),
+                show(min),
+                show(max),
+                n,
+                missing_clause,
+            ),
+            Some(w) => format!(
+                "The designated outcome '{target_name}' is numeric{unit_clause} and wraps at {}: its values pile at both ends of 0 to {}, and read around that circle they sit together, so it is summarised around the circle: median {}, circular mean {}, middle half {} to {}, range {} to {}, over {} values{}. The linear mean, {}, falls where few values lie.",
+                fmt_float(w.period),
+                fmt_float(w.period),
+                show(median),
+                show(w.centre),
+                show(q1),
+                show(q3),
+                show(min),
+                show(max),
+                n,
+                missing_clause,
+                fmt_float(linear_mean),
+            ),
+        };
+        let (median, mean, q1, q3, min, max) = match wrap {
+            Some(w) => (
+                w.show(median),
+                w.show(mean),
+                w.show(q1),
+                w.show(q3),
+                w.show(min),
+                w.show(max),
+            ),
+            None => (median, mean, q1, q3, min, max),
+        };
+        let mut metrics: BTreeMap<String, Value> = BTreeMap::from([
             ("column".into(), json!(target_name)),
             ("form".into(), json!("center_spread_range")),
             ("n".into(), json!(n)),
@@ -309,6 +348,11 @@ pub fn outcome_account(
             ("min".into(), json!(min)),
             ("max".into(), json!(max)),
         ]);
+        if let Some(w) = wrap {
+            metrics.insert("wrap_period".into(), json!(w.period));
+            metrics.insert("circular_mean".into(), json!(w.show(w.centre)));
+            metrics.insert("linear_mean".into(), json!(linear_mean));
+        }
         let mut f = Finding::new(
             Pattern::OutcomeDistribution,
             BTreeMap::from([
@@ -428,9 +472,14 @@ pub fn outcome_account(
                 let basis_rows = event_rows + counts[ri];
                 let basis_rate = event_rows as f64 / basis_rows as f64;
                 claim.push_str(&format!(
-                    " The declared event is {}: {} of all rows, and {} of the {} rows carrying {} or {}.",
+                    " The declared event is {}: {} of {}, and {} of the {} rows carrying {} or {}.",
                     glossed(decl, target_name, event_label),
                     pct(event_rows as f64 / n as f64),
+                    if missing > 0 {
+                        "the rows where it is recorded"
+                    } else {
+                        "all rows"
+                    },
                     pct(basis_rate),
                     basis_rows,
                     glossed(decl, target_name, event_label),
@@ -1074,6 +1123,7 @@ fn weaker_contrasts(
         elig_total: usize,
         omnibus_p: f64,
     }
+    let target_gaps = tcodes.iter().any(Option::is_none);
     let mut prepared: Vec<Prep> = Vec::new();
     for (gi, (codes, g)) in groupings.iter().enumerate() {
         // counts[level][target level]
@@ -1184,8 +1234,15 @@ fn weaker_contrasts(
             continue;
         }
         let (_, g) = &groupings[t.gi];
+        // With gaps in the target, the pooled share is over the rows
+        // where it is recorded, not over all rows (issue #529).
+        let pooled_rows = if target_gaps {
+            format!("the rows where {target_name} is recorded")
+        } else {
+            "all rows".to_string()
+        };
         let claim = format!(
-            "{} = {}: {} is {} of {} rows, against {} of all rows.",
+            "{} = {}: {} is {} of {} rows, against {} of {pooled_rows}.",
             g.name,
             glossed(decl, &g.name, &g.labels[t.li]),
             glossed(decl, target_name, &tlabels[t.ti]),
@@ -1240,17 +1297,29 @@ fn numeric_contrasts(
     let mut gs: Vec<G> = Vec::new();
     // The pooled statistics are the target's own, over every
     // measured row — not a grouping's eligible subset.
-    let mut all_values: Vec<f64> = (0..table.n)
+    let raw: Vec<f64> = (0..table.n)
         .filter_map(|r| tcol.numeric_at(r))
         .filter(|v| v.is_finite())
         .collect();
+    // A wrapping target (hours around midnight) is compared on its
+    // values unrolled around the circle, as the account states it.
+    let wrap = crate::circular::detect(&raw);
+    let value_at = |r: usize| {
+        tcol.numeric_at(r)
+            .filter(|v| v.is_finite())
+            .map(|v| wrap.map_or(v, |w| w.unroll(v)))
+    };
+    let disp = |v: f64| wrap.map_or(v, |w| w.show(v));
+    let show = |v: f64| fmt_float(disp(v));
+    let circ = wrap
+        .map(|w| format!(" read around its circle of {}", fmt_float(w.period)))
+        .unwrap_or_default();
+    let mut all_values: Vec<f64> = (0..table.n).filter_map(value_at).collect();
     for (gi, (codes, g)) in groupings.iter().enumerate() {
         let mut values: Vec<Vec<f64>> = vec![Vec::new(); g.labels.len()];
         for (r, code) in codes.iter().enumerate() {
-            if let (Some(c), Some(v)) = (*code, tcol.numeric_at(r)) {
-                if v.is_finite() {
-                    values[c as usize].push(v);
-                }
+            if let (Some(c), Some(v)) = (*code, value_at(r)) {
+                values[c as usize].push(v);
             }
         }
         let eligible: Vec<usize> = (0..g.labels.len())
@@ -1373,22 +1442,22 @@ fn numeric_contrasts(
                 let difference = clears.contains(&li);
                 let claim = if difference {
                     format!(
-                        "{} = {}: the median of '{}' is {}, against the pooled median {} ({} values).",
+                        "{} = {}: the median of '{}'{circ} is {}, against the pooled median {} ({} values).",
                         grp.name,
                         glossed(decl, &grp.name, &grp.labels[li]),
                         target_name,
-                        fmt_float(g.medians[li]),
-                        fmt_float(pooled_median),
+                        show(g.medians[li]),
+                        show(pooled_median),
                         g.values[li].len(),
                     )
                 } else {
                     format!(
-                        "{} = {}: the median of '{}' is {}, against the pooled median {} ({} values) — no measured difference from the pooled median.",
+                        "{} = {}: the median of '{}'{circ} is {}, against the pooled median {} ({} values) — no measured difference from the pooled median.",
                         grp.name,
                         glossed(decl, &grp.name, &grp.labels[li]),
                         target_name,
-                        fmt_float(g.medians[li]),
-                        fmt_float(pooled_median),
+                        show(g.medians[li]),
+                        show(pooled_median),
                         g.values[li].len(),
                     )
                 };
@@ -1407,8 +1476,8 @@ fn numeric_contrasts(
                     BTreeMap::from([
                         ("level".into(), json!(grp.labels[li])),
                         ("level_rows".into(), json!(g.values[li].len())),
-                        ("level_median".into(), json!(g.medians[li])),
-                        ("pooled_median".into(), json!(pooled_median)),
+                        ("level_median".into(), json!(disp(g.medians[li]))),
+                        ("pooled_median".into(), json!(disp(pooled_median))),
                         (
                             "shift_in_pooled_iqrs".into(),
                             json!(if shift(li).is_infinite() {
@@ -1440,7 +1509,7 @@ fn numeric_contrasts(
                     format!(
                         "{} {} ({} values)",
                         glossed(decl, &grp.name, &grp.labels[li]),
-                        fmt_float(g.medians[li]),
+                        show(g.medians[li]),
                         g.values[li].len()
                     )
                 })
@@ -1454,11 +1523,11 @@ fn numeric_contrasts(
                 String::new()
             };
             let claim = format!(
-                "No difference in the median of '{}' across '{}' was measured: {}, against the pooled median {}{}.",
+                "No difference in the median of '{}'{circ} across '{}' was measured: {}, against the pooled median {}{}.",
                 target_name,
                 grp.name,
                 parts.join(", "),
-                fmt_float(pooled_median),
+                show(pooled_median),
                 more,
             );
             findings.push(contrast_finding(
@@ -1469,7 +1538,7 @@ fn numeric_contrasts(
                 claim,
                 0.6,
                 BTreeMap::from([
-                    ("pooled_median".into(), json!(pooled_median)),
+                    ("pooled_median".into(), json!(disp(pooled_median))),
                     ("pooled_iqr".into(), json!(pooled_iqr)),
                     (
                         "levels".into(),
@@ -1493,7 +1562,7 @@ fn numeric_contrasts(
         findings,
         format!(
             "target '{target_name}' designated (numeric); pooled median {} over {} values; {} groupings measured, {entered} entered, {nulls} nulls stated, {measured_only} measured without a statement{}",
-            fmt_float(pooled_median),
+            show(pooled_median),
             all_values.len(),
             gs.len(),
             if decl.nulls {

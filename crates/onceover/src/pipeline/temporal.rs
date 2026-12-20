@@ -48,9 +48,22 @@ pub(super) fn run_series_and_panels(
             .collect()
     };
 
+    // An integer period index (month 1..72) declared or inferred as
+    // the axis carries no calendar ticks; the series pass reads its
+    // integers as steps (issue #504).
+    let step_ticks: Option<Vec<Option<i64>>> = match (ticks, &prep.frame.info.axis) {
+        (None, Some(axis)) => axis
+            .source_column
+            .as_deref()
+            .and_then(|src| table.names.iter().position(|n| n == src))
+            .and_then(|i| integer_ticks(&table.cols[i])),
+        _ => None,
+    };
+    let series_ticks = ticks.or(step_ticks.as_deref());
+
     // ---------- series ----------
     if !state.check_deadline("series") && state.enabled("series") {
-        match (ticks, axis_name) {
+        match (series_ticks, axis_name) {
             (Some(ticks), Some(axis_name)) => {
                 let mut measures = columns_with_role("measure");
                 let axis_measures: Vec<String> = measures
@@ -71,6 +84,7 @@ pub(super) fn run_series_and_panels(
                         axis_name,
                         meta.declared_entity_idx,
                     ),
+                    steps: step_ticks.is_some(),
                 };
                 let (mut f, mut detail) = onceover_mines::profile_series(table, &input);
                 if !axis_measures.is_empty() {
@@ -89,7 +103,10 @@ pub(super) fn run_series_and_panels(
             }
             _ => state.stamp(
                 "series",
-                PassInfo::skipped("no date or datetime axis to describe series along".to_string()),
+                PassInfo::skipped(
+                    "no time axis to describe series along: no date or datetime axis, and no integer period column declared with hints.time"
+                        .to_string(),
+                ),
             ),
         }
     }
@@ -422,4 +439,24 @@ pub(super) fn run_trajectory_slices(
     }
     state.findings.extend(findings);
     state.stamp(ID, info);
+}
+
+/// An integer column's values as steps, when every non-null value is
+/// a whole number (an integer column, or a float column holding only
+/// whole numbers). `None` for any other column.
+fn integer_ticks(col: &onceover_core::TypedCol) -> Option<Vec<Option<i64>>> {
+    if !col.is_numeric() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(col.len());
+    for r in 0..col.len() {
+        match col.numeric_at(r) {
+            Some(v) if v.is_finite() && v.fract() == 0.0 && v.abs() < 9.0e15 => {
+                out.push(Some(v as i64))
+            }
+            Some(_) => return None,
+            None => out.push(None),
+        }
+    }
+    Some(out)
 }

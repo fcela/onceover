@@ -8,6 +8,7 @@ pub mod association;
 pub mod axisbreaks;
 pub mod breaks;
 pub mod changeforest;
+pub mod circular;
 pub mod contrast;
 pub mod dates;
 pub mod deadline;
@@ -27,11 +28,13 @@ pub mod group_confounding;
 pub mod hotspots;
 pub mod hstat;
 pub mod ident;
+pub mod joint_tails;
 pub mod leakage;
 pub mod levels;
 pub mod missingness;
 pub mod modelfail;
 pub mod outcome;
+pub mod outcome_selection;
 pub mod panels;
 pub mod partition_scagnostics;
 pub mod partitions;
@@ -43,12 +46,14 @@ mod screen;
 pub mod series;
 pub mod shape_questions;
 pub mod shapes;
+pub mod shared_trend;
 pub mod simpson;
 pub mod slices;
 pub mod surprises;
 pub mod targets;
 pub mod trajectory_slices;
 pub mod views;
+pub mod within_entity;
 pub use targets::TargetProfile;
 pub use views::{views_pass, ViewsConfig, ViewsOutcome};
 
@@ -101,6 +106,7 @@ pub use shapes::{
 };
 pub use slices::{profile_slice_shifts, SliceConfig, SliceOutcome, SliceStatus};
 pub use surprises::{profile_surprises, SurpriseConfig, SurpriseOutcome};
+pub use within_entity::within_entity;
 
 /// Compact float display (for class labels).
 pub fn fmt_float(v: f64) -> String {

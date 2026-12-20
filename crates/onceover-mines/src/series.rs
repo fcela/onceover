@@ -95,6 +95,12 @@ pub struct SeriesInput<'a> {
     /// and its per-measure accounts qualify the aggregate trend
     /// statements. Empty when the frame has no entity × time grain.
     pub entities: Vec<usize>,
+    /// The axis is an integer period index (month 1..72), not a
+    /// calendar: `ticks` hold the integers themselves, slopes are
+    /// per step and periods are counted in steps (issue #504). Only
+    /// the per-measure trend, cycle and persistence statements run
+    /// on such an axis.
+    pub steps: bool,
 }
 
 fn tick_label(micros: i64) -> String {
@@ -449,10 +455,14 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
     }
     let name = table.names[col].as_str();
     let origin = ticks[0];
-    let years: Vec<f64> = ticks
-        .iter()
-        .map(|t| (t - origin) as f64 / (365.25 * MICROS_PER_DAY as f64))
-        .collect();
+    // On a calendar axis the slope is per year; on an integer axis,
+    // per step.
+    let unit = if input.steps {
+        1.0
+    } else {
+        365.25 * MICROS_PER_DAY as f64
+    };
+    let years: Vec<f64> = ticks.iter().map(|t| (t - origin) as f64 / unit).collect();
     let Some((line, slope, line_r2)) = line_fit(&years, &y) else {
         return Vec::new();
     };
@@ -468,17 +478,21 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
             name,
             "trend",
             format!(
-                "{name} {} along {} by about {:.4} per year; a straight line explains {:.0}% of the variance in its per-step mean, and the slope is distinguishable from noise (autocorrelation-deflated t-test, p {})",
+                "{name} {} along {} by about {:.4} per {}; a straight line explains {:.0}% of the variance in its per-step mean, and the slope is distinguishable from noise (autocorrelation-deflated t-test, p {})",
                 if slope > 0.0 { "rises" } else { "falls" },
                 input.axis_name,
                 slope.abs(),
+                if input.steps { "step" } else { "year" },
                 100.0 * line_r2,
                 crate::dep::fmt_q(t.p_value),
             ),
             0.6 + 0.2 * line_r2,
             BTreeMap::from([
                 ("points".to_string(), json!(n)),
-                ("slope_per_year".to_string(), json!(slope)),
+                (
+                    if input.steps { "slope_per_step" } else { "slope_per_year" }.to_string(),
+                    json!(slope),
+                ),
                 ("r2".to_string(), json!(line_r2)),
                 ("level_shift_r2".to_string(), json!(step_r2)),
                 ("slope_p_value".to_string(), json!(t.p_value)),
@@ -517,7 +531,9 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
     let span = ticks[n - 1] - origin;
     let year = (365.25 * MICROS_PER_DAY as f64) as i64;
     let mut extra: Vec<usize> = Vec::new();
-    if modal_step > 0 && span >= 5 * year / 2 {
+    if input.steps {
+        // No calendar: the lag scan alone finds the period.
+    } else if modal_step > 0 && span >= 5 * year / 2 {
         extra.push((year / modal_step) as usize);
     } else if modal_step == 7 * MICROS_PER_DAY && span >= 2 * year {
         // A weekly axis carries its annual cycle at exactly lag 52.
@@ -529,7 +545,13 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
     let cycle = dominant_cycle(&residual, &extra);
     if let Some((lag, acf)) = cycle {
         let period = lag as i64 * modal_step;
-        let label = if (period - year).abs() <= year / 40 {
+        let label = if input.steps {
+            if period == 1 {
+                "1 step".to_string()
+            } else {
+                format!("{period} steps")
+            }
+        } else if (period - year).abs() <= year / 40 {
             "1 year".to_string()
         } else {
             duration_label(period)
@@ -1101,6 +1123,23 @@ fn dimension_findings(
 
 /// Describe the axis and every series along it.
 pub fn profile_series(table: &TypedTable, input: &SeriesInput) -> (Vec<Finding>, String) {
+    if input.steps {
+        let measures: Vec<usize> = input.measures.iter().copied().take(MAX_MEASURES).collect();
+        let findings: Vec<Finding> = measures
+            .par_iter()
+            .map(|&c| measure_findings(table, c, input))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flatten()
+            .collect();
+        let detail = format!(
+            "integer axis {}: {} measure(s) described by trend, cycle and persistence along its steps; {} statement(s); calendar gaps, dimension shares and per-entity series need a date or datetime axis and were not run",
+            input.axis_name,
+            measures.len(),
+            findings.len()
+        );
+        return (findings, detail);
+    }
     let mut sorted: Vec<i64> = input.ticks.iter().flatten().copied().collect();
     sorted.sort_unstable();
     sorted.dedup();
