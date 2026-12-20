@@ -1399,6 +1399,32 @@ the split. The slice definition is carried as structured
 predicates in the statement definition, so the slice itself can
 be recounted on any row set directly.
 
+### Columns that drift along an ordered axis
+
+The predictability screen and the pairwise association passes treat
+rows as exchangeable. When the rows are ordered along a declared
+axis (the `ordered_axis` hint, or the `time` hint) and two columns
+both drift along it, a random holdout keeps neighbouring rows on
+both sides of the split, so two independent random walks predict
+each other with a holdout R² near 0.85 and correlate at r = 0.9.
+
+After the other passes, each statement relating two numeric columns
+other than the axis is checked on the rows sorted along the axis.
+The two columns share only a drift when both have lag-1
+autocorrelation of at least 0.9 and the upper end of the 95%
+interval for the correlation of their changes between neighbouring
+rows is below 0.3. A numeric predictability statement whose
+drivers all share only a drift with the target is rewritten to say
+so ("y and x both drift along month ..., so the holdout R² = 0.85
+for predicting y from x reflects the shared drift rather than a
+dependence of y on x"). An association or dependence statement on
+such a pair keeps its wording and gains the same clause. Both have
+their interest lowered to at most 0.45 and record the measurements
+under `shared_drift` in the evidence metrics. The axis itself as a
+driver is a trend and is left alone. Rows with a repeated axis
+value, as in a panel, are not checked, since a change from one row
+to the next would mix entities. The holdout itself is not changed.
+
 ### Model failure slices
 
 A model failure (`dependencies` category, type `model_failure`)
