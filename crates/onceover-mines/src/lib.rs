@@ -42,6 +42,7 @@ mod screen;
 pub mod series;
 pub mod shape_questions;
 pub mod shapes;
+pub mod shared_trend;
 pub mod simpson;
 pub mod slices;
 pub mod surprises;
