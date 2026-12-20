@@ -163,8 +163,10 @@ fn fan(x: &[f64], y: &[f64]) -> Option<Fan> {
 /// Checks the pairs and returns one statement for each whose spread
 /// fans out behind a weak pooled association, with a coverage line.
 /// With a numeric target, the target is checked against every other
-/// numeric column; otherwise both directions of each numeric pair that
-/// an association statement names.
+/// numeric column; otherwise (no target, or a target that is not
+/// numeric) both directions of each numeric pair that an association
+/// statement names. Past [`MAX_PAIRS`], the first pairs in name order
+/// are kept and the coverage line says how many were dropped.
 pub fn fan_spread(
     table: &TypedTable,
     target: Option<&str>,
@@ -192,10 +194,11 @@ pub fn fan_spread(
                 }
             }
         }
-        pairs.sort_by(|p, q| {
-            (&table.names[p.0], &table.names[p.1]).cmp(&(&table.names[q.0], &table.names[q.1]))
-        });
     }
+    pairs.sort_by(|p, q| {
+        (&table.names[p.0], &table.names[p.1]).cmp(&(&table.names[q.0], &table.names[q.1]))
+    });
+    let candidates = pairs.len();
     pairs.truncate(MAX_PAIRS);
     let mut out = Vec::new();
     for &(yi, xi) in &pairs {
@@ -268,8 +271,13 @@ pub fn fan_spread(
         out.push(finding);
     }
     let detail = format!(
-        "{} pair(s) checked for a spread that fans out behind a weak association; {} stated",
+        "{} pair(s) checked for a spread that fans out behind a weak association{}; {} stated",
         pairs.len(),
+        if candidates > pairs.len() {
+            format!(" (the first {} of {candidates} in name order)", pairs.len())
+        } else {
+            String::new()
+        },
         out.len()
     );
     (out, detail)

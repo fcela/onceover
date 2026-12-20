@@ -1752,9 +1752,11 @@ the structural default; `time` chooses which column the axis is.
 When half the rows follow y = 4x and half y = -4x, the mean of y does
 not move with x and every association measure calls the pair weak,
 though x decides how far from zero y lies. After the association
-passes, the designated numeric target is checked against every other
-numeric column (with no numeric target, both directions of each
-numeric pair an association statement names; at most 64 pairs). The
+passes, a designated numeric target is checked against every other
+numeric column. With no target, or a target that is not numeric, both
+directions of each numeric pair an association statement names are
+checked instead. At most 64 pairs are checked, the first in name
+order, and the coverage entry says how many were dropped. The
 other column is cut into ten quantile bins of at least 30 rows, and
 the standard deviation of the target is taken in each.
 

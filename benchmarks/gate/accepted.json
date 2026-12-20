@@ -296,24 +296,6 @@
    "reason": "Issue #374 insight follow-up: with vacuous exact dependencies no longer stated, Adult's report fills to its 100-statement cap with substantive candidates (hotspots, associations), so adding a noise column or shuffling rows moves statements across the cap boundary; driver lists also move with one more predictor. Record: docs/benchmarks/2026-11-18-insight-quality.md."
   },
   {
-   "metric": "invariance.scale",
-   "scope": "total",
-   "limit": 20,
-   "reason": "Issue #549: the fan-spread check adds one statement on Adult (age against capital_gain), which brings the run with age multiplied by 1000 to 101 distinct candidates, one past the 100-statement threshold. Past it, selection switches to its per-class caps and the hygiene reserve of 20, so 19 hygiene and hotspot statements drop from that run only. The unscaled report keeps all of them (96 selected, uncapped), and the fan-spread statement is identical in both runs. Main already sits at 100 distinct candidates on the scaled run, so any new Adult statement crosses the same boundary."
-  },
-  {
-   "metric": "invariance.scale",
-   "scope": "adult-census-income",
-   "limit": 19,
-   "reason": "Issue #549: the fan-spread check adds one statement on Adult (age against capital_gain), which brings the run with age multiplied by 1000 to 101 distinct candidates, one past the 100-statement threshold. Past it, selection switches to its per-class caps and the hygiene reserve of 20, so 19 hygiene and hotspot statements drop from that run only. The unscaled report keeps all of them (96 selected, uncapped), and the fan-spread statement is identical in both runs. Main already sits at 100 distinct candidates on the scaled run, so any new Adult statement crosses the same boundary."
-  },
-  {
-   "metric": "invariance.total",
-   "scope": "total",
-   "limit": 137,
-   "reason": "Issue #549: the fan-spread check adds one statement on Adult (age against capital_gain), which brings the run with age multiplied by 1000 to 101 distinct candidates, one past the 100-statement threshold. Past it, selection switches to its per-class caps and the hygiene reserve of 20, so 19 hygiene and hotspot statements drop from that run only. The unscaled report keeps all of them (96 selected, uncapped), and the fan-spread statement is identical in both runs. Main already sits at 100 distinct candidates on the scaled run, so any new Adult statement crosses the same boundary."
-  },
-  {
    "metric": "invariance.row_shuffle",
    "scope": "absenteeism-at-work",
    "limit": 19,
