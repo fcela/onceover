@@ -359,14 +359,7 @@ fn run_predictability_and_rules(
     let mut prism_targets: Vec<&onceover_mines::TargetResult> = screen
         .results
         .iter()
-        .filter(|r| {
-            r.is_categorical
-                && r.metric >= state.tier.prism.min_target_accuracy
-                && r.baseline < 0.9
-                && r.cat_ids
-                    .as_ref()
-                    .is_some_and(|(_, labels)| labels.len() <= state.tier.prism.max_classes)
-        })
+        .filter(|r| onceover_mines::prism::prism_eligible(r, &state.tier.prism))
         .collect();
     prism_targets.sort_by(|a, b| {
         let a_des = designated_name == Some(a.name.as_str());
