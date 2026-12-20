@@ -12,7 +12,15 @@
 //! then typed: a true jump's local level gap is scale-invariant
 //! (nearest-60 vs nearest-15 evaluation points per side, ratio near 1),
 //! while a steep smooth transition's gap grows with scale (ratio ~2+).
-//! Only flagged candidates that type as jumps are reported.
+//! Only flagged candidates that type as jumps are reported, with one
+//! exception (issue #488): on a target and axis the caller declared,
+//! a candidate that clears the held-out bars but not the typing test is
+//! reported as a candidate jump, labelled ambiguous against a steep
+//! smooth transition, instead of being dropped. The typing window is
+//! fixed at 15 and 60 points a side, so on a sloped background a
+//! moderate jump in noisy data can pass every held-out bar and still
+//! fail it; for a question the caller asked, that near miss is
+//! information, and the label says what the screen could not settle.
 
 use crate::deadline::Deadline;
 use onceover_core::{TypedCol, TypedTable};
@@ -50,6 +58,11 @@ pub struct DiscConfig {
     /// were fully screened. Unset (the default) the pass
     /// always runs to completion.
     pub deadline: Deadline,
+    /// (target, axis) column pairs the caller declared: a designated
+    /// target and a declared ordered axis. A candidate on such a pair
+    /// that clears the reporting bars but fails the typing test is
+    /// reported as ambiguous instead of dropped.
+    pub declared_pairs: Vec<(usize, usize)>,
 }
 
 impl Default for DiscConfig {
@@ -68,6 +81,7 @@ impl Default for DiscConfig {
             z_report: 4.0,
             rel_gain_min: 0.005,
             deadline: Deadline::none(),
+            declared_pairs: Vec::new(),
         }
     }
 }
@@ -985,6 +999,7 @@ struct TargetOutcome {
     n_diag: usize,
     n_flagged: usize,
     n_untyped: usize,
+    n_ambiguous: usize,
 }
 
 impl TargetOutcome {
@@ -998,6 +1013,7 @@ impl TargetOutcome {
             n_diag: 0,
             n_flagged: 0,
             n_untyped: 0,
+            n_ambiguous: 0,
         }
     }
 }
@@ -1518,7 +1534,9 @@ fn screen_target(
             .partial_cmp(&a.cand.t_fit.abs())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    type Typed<'f> = (&'f Flagged, (Option<f64>, Option<(f64, f64)>));
+    // (flagged unit, typing numbers, ambiguous: kept on a declared
+    // pair although the typing test did not pass)
+    type Typed<'f> = (&'f Flagged, (Option<f64>, Option<(f64, f64)>), bool);
     let mut typed: Vec<Typed> = Vec::new();
     for f in flagged_units
         .iter()
@@ -1527,7 +1545,10 @@ fn screen_target(
         let typing = typing_numbers(f);
         match typing.1 {
             Some((ratio, gap_t)) if gap_t > TYPE_GAP_T_CRIT && ratio < TYPE_RATIO_CRIT => {
-                typed.push((f, typing));
+                typed.push((f, typing, false));
+            }
+            _ if f.kind == "axis" && cfg.declared_pairs.contains(&(tcol, f.axes[0])) => {
+                typed.push((f, typing, true));
             }
             _ => {
                 out.n_untyped += 1;
@@ -1538,7 +1559,7 @@ fn screen_target(
     // target's evaluation-half variance).
     let typed: Vec<Typed> = typed
         .into_iter()
-        .filter(|(f, _)| {
+        .filter(|(f, _, _)| {
             if f.cand.z.abs() < cfg.z_report {
                 return false;
             }
@@ -1554,6 +1575,7 @@ fn screen_target(
             var > 0.0 && f.cand.gain >= cfg.rel_gain_min * var
         })
         .collect();
+    out.n_ambiguous += typed.iter().filter(|e| e.2).count();
     // One finding per (target, axis set): adjacent diagonal
     // directions can type the same boundary twice; keep the
     // strongest |z| per axis set.
@@ -1602,8 +1624,8 @@ fn screen_target(
         }
     }
     let mut target_findings: Vec<Finding> = Vec::new();
-    for (f, typing) in kept.iter() {
-        target_findings.push(make_finding(table, f, cfg, *typing));
+    for (f, typing, ambiguous) in kept.iter() {
+        target_findings.push(make_finding(table, f, cfg, *typing, *ambiguous));
     }
     target_findings.sort_by(|a, b| {
         b.interestingness
@@ -1679,6 +1701,7 @@ pub fn profile_discontinuities(
     let mut findings: Vec<Finding> = Vec::new();
     let (mut n_targets, mut n_axis_units, mut n_diag_units, mut n_flagged, mut n_untyped) =
         (0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut n_ambiguous = 0usize;
     let (mut n_truncated, mut n_not_started) = (0usize, 0usize);
     for o in outcomes {
         if o.screened {
@@ -1694,6 +1717,7 @@ pub fn profile_discontinuities(
         n_diag_units += o.n_diag;
         n_flagged += o.n_flagged;
         n_untyped += o.n_untyped;
+        n_ambiguous += o.n_ambiguous;
         findings.extend(o.findings);
     }
 
@@ -1702,6 +1726,11 @@ pub fn profile_discontinuities(
         cfg.directions,
         findings.len()
     );
+    if !cfg.declared_pairs.is_empty() {
+        coverage.push_str(&format!(
+            "; on the declared target and axis, candidates that clear the held-out bars but not the typing test are reported as ambiguous ({n_ambiguous} kept)"
+        ));
+    }
     // Partial coverage is disclosed, never silent: which
     // targets completed, which stopped mid-screen (their
     // examined units are in the counts above; their findings
@@ -1730,6 +1759,7 @@ fn make_finding(
     f: &Flagged,
     _cfg: &DiscConfig,
     typing: (Option<f64>, Option<(f64, f64)>),
+    ambiguous: bool,
 ) -> Finding {
     let tname = table.names[f.target].as_str();
     let cand = &f.cand;
@@ -1768,7 +1798,8 @@ fn make_finding(
         metrics.insert("type_z".into(), json!(tz));
     }
 
-    let claim = if f.kind == "axis" {
+    metrics.insert("ambiguous".into(), json!(ambiguous));
+    let mut claim = if f.kind == "axis" {
         // Threshold back in the axis column's original units, through
         // the unit's own standardization (the unit may be a sample).
         let (mean, sd) = f.axis_stats[0];
@@ -1815,7 +1846,21 @@ fn make_finding(
         )
     };
 
-    let score = (0.55 + 0.04 * cand.z.abs()).min(0.95);
+    let mut score = (0.55 + 0.04 * cand.z.abs()).min(0.95);
+    if ambiguous {
+        claim.push_str(&format!(
+            "; a candidate jump on the declared target and axis: the local level gap does not separate it from a steep smooth transition ({}), so a smooth curve may fit as well",
+            if gap_t.is_finite() {
+                format!(
+                    "gap t {:.1} against the 3.0 bar, scale ratio {:.2} against 1.5",
+                    gap_t, ratio
+                )
+            } else {
+                "too few rows near the boundary to type it".to_string()
+            }
+        ));
+        score = (score - 0.15).max(0.5);
+    }
     Finding::new(
         Pattern::StepDiscontinuity,
         params,
