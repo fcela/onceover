@@ -596,7 +596,7 @@ fn run_axis_passes(
                 &state.findings,
                 hinted_only,
             );
-            let info = match out.status {
+            let mut info = match out.status {
                 onceover_mines::AxisBatteryStatus::NotApplicable(d) => PassInfo::na(d),
                 onceover_mines::AxisBatteryStatus::Ran(d) => {
                     PassInfo::ran(format!("{d}{}", prep.exclusion_note))
@@ -605,8 +605,26 @@ fn run_axis_passes(
                     PassInfo::capped(format!("{d}{}", prep.exclusion_note))
                 }
             };
-            state.stamp("ordered_axis", info);
             state.findings.extend(out.findings);
+            // Along a declared axis, whether the relation of each
+            // pair holds or reverses part way (issue #542).
+            let declared = prep
+                .declared_axis
+                .clone()
+                .or_else(|| state.cfg.hints.as_ref().and_then(|h| h.time.clone()));
+            if let Some(axis) = declared {
+                let target = state.cfg.target.clone();
+                let (f, detail) = onceover_mines::slope_stability::slope_stability(
+                    table,
+                    &axis,
+                    target.as_deref(),
+                    &prep.scaffold_excluded,
+                    &mut state.findings,
+                );
+                info.detail.push_str(&format!("; pair slopes: {detail}"));
+                state.findings.extend(f);
+            }
+            state.stamp("ordered_axis", info);
         }
     }
 }

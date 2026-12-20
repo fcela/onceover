@@ -44,6 +44,7 @@ pub mod shape_questions;
 pub mod shapes;
 pub mod simpson;
 pub mod slices;
+pub mod slope_stability;
 pub mod surprises;
 pub mod targets;
 pub mod trajectory_slices;

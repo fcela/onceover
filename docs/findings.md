@@ -1413,6 +1413,34 @@ these statements `not_checkable`; the slice definition is
 carried as structured predicates, so the slice itself can be
 recounted on any row set directly.
 
+### Pair slopes along an ordered axis
+
+The association passes pool every row. When the rows are ordered
+along an axis declared with `hints.ordered_axis` or `hints.time` and
+the slope of one column on another reverses part way (+2 before day
+400, -1 after), the pooled slope is a weak +0.6. With such an axis,
+the ordered-axis pass checks the designated numeric target against
+every other numeric column (without a numeric target, the numeric
+pairs that association and dependence statements name, at most 64
+pairs). It sorts each pair's rows along the axis, fits separate
+least-squares lines before and after each split between distinct
+axis values (each side keeps at least 30 rows and a tenth of them,
+at most 20,000 rows by a stride), and keeps the split with the
+largest t for the difference in slopes.
+
+The split is stated as a `slope_break` statement from the
+`slope_stability` method when that t clears a Bonferroni bar over
+every pair and split scanned (family-wise 0.01) and the two slopes
+differ by at least the larger of them, so the relation reverses or
+fades. The claim gives both slopes, the located range of the break
+(splits within 3.84 residual variances of the best) and the pooled
+slope; the evidence carries the slopes, their standard errors, the
+t statistic, the bar and the counts scanned. A level shift in the
+response alone does not fire, since each side has its own
+intercept. Pooled association and dependence statements on the pair
+gain a clause with the two slopes and `slope_along_axis` in their
+evidence.
+
 ## Consolidation and selection
 
 1. Enabled detectors produce candidate statements and evidence.
