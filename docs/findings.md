@@ -1626,11 +1626,16 @@ and 25 to `row_clusters`. The 2026-11-13 selection study
 of one capped report's 100 slots; it also measured `row_clusters` producing 42
 statements on a report whose candidates fit under the cap, which is why
 these two caps bind only under pressure: an uncapped report's membership is
-unchanged. Hygiene statements are admitted last, in score
-order, up to a reserve of 20 of the 100 slots; if the account, structure, and
-shape candidates run out first, the report is shorter than 100 findings
-rather than padded with more hygiene statements. When the candidates fit
-under the cap, none of this binds and selection is the plain score order.
+unchanged. Twenty hygiene statements, in score order, are admitted ahead
+of structure and shape as a reserve, and the remaining hygiene statements
+come last. The rationing decides which statements give way, not how short
+the report is: slots it leaves empty are filled from the statements it
+turned away, in score order and under the standing caps, so a report with
+more candidates than the cap always carries 100 statements. One candidate
+past the cap therefore changes the report by about one statement, as it
+does below the cap; a report does not lose a block of statements because
+one more candidate tipped it over. When the candidates fit under the cap,
+none of this binds and selection is the plain score order.
 A cap is never silent: when one
 binds, coverage gains a `selection` entry with status `capped` stating how
 many statements each cap turned away, and the report's `selection` record
