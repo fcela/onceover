@@ -359,6 +359,24 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
             weak.push((f, cols));
             continue;
         }
+        // Extremes that coincide more often than the correlation implies
+        // (issue #538) are their own fact. Keyed on the two columns
+        // alone they fold into any other statement on the pair, such as
+        // a model that errs more in one column's tail, which is a
+        // symptom of the same dependence and says less about it.
+        if f.get("specification").and_then(|s| str_field(s, "form")) == Some("joint_extremes") {
+            let mut key = cols.clone();
+            key.sort();
+            key.push("form:joint_extremes".to_string());
+            if let std::collections::btree_map::Entry::Vacant(e) = by_key.entry(key) {
+                e.insert(facts.len());
+                facts.push(Fact {
+                    columns: cols.into_iter().collect(),
+                    rep: f,
+                });
+            }
+            continue;
+        }
         let mut key: Vec<String> = if cols.is_empty() {
             vec![
                 String::new(),
