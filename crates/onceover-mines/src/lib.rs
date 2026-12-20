@@ -36,6 +36,7 @@ pub mod partition_scagnostics;
 pub mod partitions;
 pub mod periods;
 pub mod prism;
+pub mod reclassification;
 pub mod regimes;
 pub mod rows;
 mod screen;
