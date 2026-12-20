@@ -48,6 +48,7 @@ pub mod surprises;
 pub mod targets;
 pub mod trajectory_slices;
 pub mod views;
+pub mod within_entity;
 pub use targets::TargetProfile;
 pub use views::{views_pass, ViewsConfig, ViewsOutcome};
 
@@ -100,6 +101,7 @@ pub use shapes::{
 };
 pub use slices::{profile_slice_shifts, SliceConfig, SliceOutcome, SliceStatus};
 pub use surprises::{profile_surprises, SurpriseConfig, SurpriseOutcome};
+pub use within_entity::within_entity;
 
 /// Compact float display (for class labels).
 pub fn fmt_float(v: f64) -> String {

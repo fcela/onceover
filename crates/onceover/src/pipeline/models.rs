@@ -159,8 +159,10 @@ fn run_dependence_and_identities(
         if dep_out.deadline_stopped {
             state.deadline_hit = true;
         }
-        let (deps_pair, dep_findings, dep_cov) = (dep_out.deps, dep_out.findings, dep_out.coverage);
+        let (deps_pair, dep_findings, mut dep_cov) =
+            (dep_out.deps, dep_out.findings, dep_out.coverage);
         state.association_pairs.extend(dep_out.records);
+        dep_cov.push_str(&run_within_entity(state, table, prep));
 
         // Stamp `dependence_screen` BEFORE `row_consistency` so timing
         // attributes each pass's own work accurately.
@@ -960,19 +962,48 @@ fn run_deadline_self_limiting_passes(
         let dep_pairs = dep_out.deps.len();
         state.association_pairs.extend(dep_out.records);
         state.findings.extend(dep_out.findings);
+        let mut dep_coverage = dep_out.coverage;
+        dep_coverage.push_str(&run_within_entity(state, table, prep));
         let numeric = count_numeric_cols(table);
         let possible_pairs = numeric * numeric.saturating_sub(1) / 2;
         state.stamp(
             "dependence_screen",
             if dep_stopped || dep_pairs < possible_pairs {
-                PassInfo::capped(dep_out.coverage)
+                PassInfo::capped(dep_coverage)
             } else if table.n > state.tier.encode.row_cap {
-                PassInfo::sampled(dep_out.coverage)
+                PassInfo::sampled(dep_coverage)
             } else {
-                PassInfo::ran(dep_out.coverage)
+                PassInfo::ran(dep_coverage)
             },
         );
     }
+}
+
+/// Within-entity against pooled association on the columns of the
+/// two-column keys found, for the designated target (issue #493).
+/// Returns the coverage clause to append to the dependence screen's,
+/// empty when there is no target or no such key.
+fn run_within_entity(state: &mut RunState<'_>, table: &TypedTable, prep: &PreparedFrame) -> String {
+    let Some(target) = state.cfg.target.as_deref() else {
+        return String::new();
+    };
+    let keys: Vec<Vec<String>> = state
+        .findings
+        .iter()
+        .filter(|f| {
+            f.evidence
+                .iter()
+                .any(|e| e.method.algorithm == "composite_uniqueness")
+        })
+        .map(|f| f.subject.columns.clone())
+        .collect();
+    if keys.is_empty() {
+        return String::new();
+    }
+    let (found, clause) =
+        onceover_mines::within_entity(table, target, &keys, &prep.scaffold_excluded);
+    state.findings.extend(found);
+    format!("; {clause}")
 }
 
 fn run_extensions(

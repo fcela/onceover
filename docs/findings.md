@@ -99,7 +99,7 @@ path.
 | `associations` | Type `statistical` | Statistical association without claiming a particular mapping |
 | `associations` | Type `period_association`; period column, period labels, statistic | A numeric association whose strength changes between periods |
 | `associations` | Type `group_contrast`; group column and value, group and rest row counts in the evidence | A declared subset of the rows against the rest of the table on one column, from the `group_contrast` detector (in the default set, triggered by `hints.contrast`): means and medians with Cohen's d, the spread and, for at most 10 distinct values, the level shares for numeric columns, level shares for categorical columns, the true share for boolean columns; reported only at the stated bars (below, "Group contrast") |
-| `associations` | Type `conditioned_association`; the pair, the stratifier, the pooled and within-level effects, and the `simpson` payload in the evidence | A pooled association that does not survive conditioning on a categorical column, from the Simpson check in the `numeric_dependence` and `association_rules` screens: form `reversal` when the direction reverses within every usable level of the stratifier, form `vanishing` when the association is absent within every usable level and the combined within effect is certified near zero (below, "Tested associations") |
+| `associations` | Type `conditioned_association`; the pair, the stratifier, the pooled and within-level effects, and the `simpson` payload in the evidence | A pooled association that does not survive conditioning on a categorical column, from the Simpson check in the `numeric_dependence` and `association_rules` screens: form `reversal` when the direction reverses within every usable level of the stratifier, form `vanishing` when the association is absent within every usable level and the combined within effect is certified near zero; with a designated target, also form `within_entity`: the pooled association against the association within the levels of a key column on panel data, reversed or mostly between levels (below, "Tested associations") |
 | `associations` | Type `slice_shift`; the slice's conditions as structured predicates in the statement definition, the form (`tail_shift`, `median_shift`, `level_share`, `marginal_distribution_shift`, `categorical_distribution_shift`, or `rare_level_shift`) in the statement form, search-half, held-out-half and full-sample statistics in the evidence | A searched subset of the rows — a conjunction of categorical levels and numeric thresholds — under which a target column's distribution differs from the table-wide one, from the on-request `slice_shifts` detector: the share of the slice's rows above the target's 95th percentile, or the slice median's shift in IQR units, for numeric targets; a level's share within the slice against its table-wide rate, for categorical targets. A slice is stated only when the shift clears the search bars on one half of a deterministic split of the shared sample and reappears at the confirmation bars on the held-out half, with Benjamini–Hochberg q ≤ 0.05 over the confirmation family; slices with identical row sets are stated once, and the coverage entry states how many slice × target candidates were searched. The `distribution_slices` detector compares numeric or categorical distributions inside the slice with its complement and confirms a discovery-selected contrast on held-out rows (below, “Distribution slices”) |
 | `associations` | Type `level_contrast`; grouping column, level, measure column, form, level and pooled-rest medians and IQRs, the shift in pooled IQRs, the IQR ratio, rank-sum p- and q-values in the evidence | One level of a low-cardinality categorical against the pooled rest of the rows on one numeric measure, from the `level_contrasts` detector: form `location` when the level's median clears 0.5 pooled IQRs from the rest's, form `scale` when its IQR ratio clears 1.5 or 2/3 with medians in agreement, form `location_scale` when both clear, and form `constant_multiple` when the level's nine decile quotients against the rest concentrate at one quotient at least 1.25x from 1 — the unit-error shape. Calendar parts of the frame's date axis (day of week, month of year, hour of day) enter as groupings of the same scan (below, "Per-level contrasts") |
 | `associations` | Type `axis_shape`; `shape_form`, axis and response, Spearman rho and isotonic improvement in the evidence; form `saturating` adds the located knee, the two segment slopes and their ratio, and the bootstrap stability shares | The shape of a numeric response along an ordered axis, from the `ordered_axis` detector: `monotone` when the Spearman correlation and the isotonic fit over 20 equal-frequency bin medians both clear their bars, `monotone_with_reversal_blocks` when named adjacent bin-median moves against the trend exceed a quarter of the response's interquartile range (the blocks are the `reversal_blocks` payload), `non_monotone_reversal` when a block exceeds half the interquartile range, and `saturating` (or the weaker `rises_then_flattens` with no located knee) when a continuous two-segment fit on the bin medians bends to a post-knee slope at most 0.35 of the pre-knee slope and the bend is stable under row bootstrap. Any numeric column can be the axis; the statement is about the typical response, not a fitted model of individual rows |
@@ -193,6 +193,7 @@ upgrades a statement to an exact constraint.
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `reversal` | `conditioned_association` | The pooled association reverses direction within every usable level of the stratifier. |
 | `vanishing` | `conditioned_association` | The pooled association is absent within the stratifier's levels. |
+| `within_entity` | `conditioned_association` | The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels. |
 <!-- /generated:forms -->
 
 When the pivot pass verifies a long-format frame, the relationships
@@ -852,6 +853,34 @@ not recountable by `report.verify`: their statistics are
 stratified recomputations over the screen's row universe, and
 no checker is registered for them, so they read as
 not checkable.
+
+The Simpson check stratifies by a categorical column with at most
+8 levels, and needs every level to reverse. Panel data, where each
+row is one entity in one period (a store in a week), has a
+different stratifier: the entity, with dozens or thousands of
+levels and a few dozen rows each. With a designated target, the
+`numeric_dependence` screen also checks each column of the
+two-column keys the keys pass found, when the column has at least
+3 levels and 3 rows per level on average. For each numeric
+predictor whose pooled Spearman correlation with the target is at
+least 0.3 in magnitude, the within-entity correlation is the
+correlation of the ranks after each level's mean rank is
+subtracted from both columns, the fixed-effects form of the same
+statistic, with Fisher's z on `n - k - 2` degrees of freedom for
+`n` rows in `k` levels. A finding (type `conditioned_association`,
+form `within_entity`) is stated in two cases. The outcome
+`reversal`: the within correlation has the opposite sign, is at
+least 0.1 in magnitude, and clears a Bonferroni bar over every
+predictor-by-column test at a family alpha of 0.01. The outcome
+`between`: the upper end of the within correlation's 99%
+interval, in the pooled direction, is below half the pooled
+correlation, so at least half of the pooled association lies
+between levels. At most 5 are kept. The evidence carries
+`entity_column`, `pooled_rho`, `within_r` with its interval and
+z, `bar`, `rows`, `levels` and `outcome`, and the dependence
+screen's coverage entry states the predictors and key columns
+examined. The within correlation is descriptive: columns other
+than the pair that vary within the entity are not held fixed.
 
 ### Group contrast
 
