@@ -49,6 +49,7 @@ pub enum Pattern {
     MissingValues,
     SentinelValues,
     PredictableMissingness,
+    IncompleteFollowup,
     ValueConcentration,
     ModalShare,
     SpikeCells,
@@ -265,6 +266,7 @@ impl Pattern {
             Self::MissingValues => "missing_values",
             Self::SentinelValues => "sentinel_values",
             Self::PredictableMissingness => "predictable_missingness",
+            Self::IncompleteFollowup => "incomplete_followup",
             Self::ValueConcentration => "value_concentration",
             Self::ModalShare => "modal_share",
             Self::SpikeCells => "spike_cells",
@@ -344,6 +346,7 @@ impl Pattern {
         Pattern::MissingValues,
         Pattern::SentinelValues,
         Pattern::PredictableMissingness,
+        Pattern::IncompleteFollowup,
         Pattern::ValueConcentration,
         Pattern::ModalShare,
         Pattern::SpikeCells,
@@ -949,6 +952,15 @@ impl Facets {
                 Some(Q::Completeness),
                 S::Regularity,
             ),
+            Pattern::IncompleteFollowup => (
+                Sc::Columns,
+                O::Distribution,
+                E::ModelBased,
+                C::SegmentConditioned,
+                T::Ordered,
+                Some(Q::Completeness),
+                S::Deviation,
+            ),
             Pattern::ValueConcentration | Pattern::ModalShare | Pattern::SpikeCells => (
                 Sc::Column,
                 O::Distribution,
@@ -1440,6 +1452,7 @@ impl Facets {
             (Category::Missingness, Some("predictable_missingness")) => {
                 Pattern::PredictableMissingness
             }
+            (Category::Missingness, Some("incomplete_followup")) => Pattern::IncompleteFollowup,
             (Category::Missingness, _) => Pattern::MissingValues,
             (Category::Concentration, Some("hotspot")) => Pattern::Hotspot,
             (Category::Concentration, Some("concentration_over_time")) => {
