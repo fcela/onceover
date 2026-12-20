@@ -2,10 +2,12 @@
 
 import json
 
-import numpy as np
 import polars as pl
+import pytest
 
 import onceover
+
+np = pytest.importorskip("numpy", reason="the generated frames need numpy")
 
 
 def _losses(seed=3, n=20000, alpha=1.8):
