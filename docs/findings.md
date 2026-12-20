@@ -1180,6 +1180,19 @@ and why: on an undeclared run a null would fire on any flat
 grouping, including groupings whose flatness carries no
 information for a reader who declared nothing.
 
+### Level shifts against a trend
+
+The level scans of the `ordered_axis` detector take the best split
+of a series into two means. On any series that rises or falls along
+the axis that split has a large t, so a trend or a change of slope
+would read as a step. A `level_shift` is stated only when the step
+also stands out from the trend: fitted together with a line along
+the axis (or two joined lines bending at the located slope break,
+when the slope scan fires), its t is at least 8, or two flat levels
+fit the series better than that continuous trend does. A slope
+change such as 0.8 per unit below 50 and 0.3 above is then stated as
+a `slope_break` only.
+
 ### Distribution slices
 
 `profile(df, detectors=["distribution_slices"])` searches for numeric
