@@ -520,6 +520,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
     FormSpec { form: "vanishing", finding_type: "conditioned_association", definition: "The pooled association is absent within the stratifier's levels." },
+    FormSpec { form: "within_entity", finding_type: "conditioned_association", definition: "The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels." },
 ];
 
 fn category_noun(category: Category) -> &'static str {
