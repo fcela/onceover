@@ -733,6 +733,33 @@ states how many rows, pairs and candidate rules the pass examined.
 See the [methodology chapter](book/methodology/partition_scagnostics.ipynb)
 for the scoring and assumptions.
 
+### Heavy upper tails
+
+The outlier scan reports its largest values when they sit far beyond
+the bulk, as candidates for an entry or unit error. A loss column
+drawn from a power law with tail index 1.8 has such values in every
+sample, and they are the observations a reserve depends on. For each
+whole-column high-side extreme statement, the scan fits the column's
+upper tail, leaving out the statement's own rows, with the Hill
+estimator over the top 1%, 2.5% and 5% of
+its positive values (at least 500 positive values, at least 20 order
+statistics each). When the 2.5% estimate is at most 2.5, the three
+estimates agree within a ratio of 1.3, and the fitted tail expects
+at least 0.05 values at or beyond the statement's innermost extreme,
+the statement is replaced by a `value_concentration` statement
+(algorithm `hill_tail_index`) that the column's upper tail is as
+heavy as a power law, with the index, its range over the three
+shares, and, below or near an index of 2, that a power law there has
+no finite variance. A cluster the fitted tail makes improbable stays
+an extreme-value statement.
+
+The outcome account of a numeric target adds the same sentence when
+the target's tail passes the first two conditions, with
+`tail_index` and `tail_index_by_share` in its evidence. A lognormal
+with a large spread can pass in a sample of a few thousand values;
+the statement says the tail is as heavy as a power law, not that it
+is one.
+
 ### Tested associations
 
 Association statements (`associations` category, type `statistical`)

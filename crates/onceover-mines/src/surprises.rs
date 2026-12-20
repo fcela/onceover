@@ -304,6 +304,87 @@ fn column_values(table: &TypedTable, col: usize) -> Vec<(f64, usize)> {
     out
 }
 
+/// The column's power-law upper tail, stated in place of a high-side
+/// whole-column extreme statement, when the Hill fit is heavy and
+/// stable and the fitted tail expects at least one value in twenty
+/// samples at or beyond the statement's innermost extreme.
+fn tail_restatement(table: &TypedTable, f: &Finding) -> Option<Finding> {
+    let ev = f.evidence.first()?;
+    if ev.metrics.get("side").and_then(|v| v.as_str()) != Some("high")
+        || ev.metrics.contains_key("condition_column")
+        || f.subject.columns.len() != 1
+    {
+        return None;
+    }
+    let name = f.subject.columns[0].clone();
+    let ci = table.names.iter().position(|n| *n == name)?;
+    // The tail is fitted without the statement's own rows, so a
+    // planted or mistyped cluster cannot make the tail look heavy
+    // enough to explain itself.
+    let flagged: std::collections::BTreeSet<u64> = ev
+        .metrics
+        .get("extreme_rows")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_u64())
+        .collect();
+    let values: Vec<f64> = column_values(table, ci)
+        .into_iter()
+        .filter(|(_, r)| !flagged.contains(&(*r as u64)))
+        .map(|(v, _)| v)
+        .collect();
+    let fit = crate::tail_index::upper_tail(&values)?;
+    if !fit.heavy() {
+        return None;
+    }
+    let extremes: Vec<f64> = ev
+        .metrics
+        .get("extreme_values")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_f64())
+        .collect();
+    let edge = extremes.iter().copied().fold(f64::INFINITY, f64::min);
+    let top = extremes.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let expected = fit.expected_at_least(edge);
+    if !edge.is_finite() || expected < 0.05 {
+        return None;
+    }
+    let claim = format!(
+        "{name} has an upper tail as heavy as a power law: {}; its largest values, from {} to {}, are expected draws from such a tail rather than a separate cluster",
+        fit.describe(),
+        crate::fmt_float(edge),
+        crate::fmt_float(top),
+    );
+    let mut metrics = ev.metrics.clone();
+    metrics.insert("kind".into(), json!("power_law_tail"));
+    metrics.insert("tail_index".into(), json!(fit.alpha));
+    metrics.insert("tail_index_by_share".into(), json!(fit.alphas));
+    metrics.insert("tail_points".into(), json!(fit.points));
+    metrics.insert("tail_threshold".into(), json!(fit.threshold));
+    metrics.insert("expected_at_or_beyond".into(), json!(expected));
+    Some(Finding::new(
+        Pattern::ValueConcentration,
+        BTreeMap::from([
+            ("columns".into(), json!([name])),
+            ("column".into(), json!(name)),
+        ]),
+        claim,
+        EvidenceBasis::Estimated,
+        0.7,
+        metrics,
+        Some(
+            "estimate high quantiles from the tail (a fitted power law over a threshold), and do not trim these values as errors"
+                .into(),
+        ),
+        Method::new(
+            "outliers",
+            "hill_tail_index",
+            "Hill estimator over the top 1%, 2.5% and 5% of positive values; stated when the 2.5% estimate is at most 2.5, the three agree within a ratio of 1.3, and the fitted tail expects at least 0.05 values at or beyond the outlier scan's innermost extreme (onceover v0.1)",
+        ),
+    ))
+}
+
 /// Level labels per row for a conditioning column, if eligible.
 fn condition_levels(
     table: &TypedTable,
@@ -1390,6 +1471,13 @@ pub fn profile_surprises(
                 subset_findings.push(f);
                 kept += 1;
             }
+        }
+    }
+    // A high cluster that a power-law tail expects is the tail, not
+    // contamination (issue #544).
+    for f in global_findings.iter_mut() {
+        if let Some(tail) = tail_restatement(table, f) {
+            *f = tail;
         }
     }
     global_findings.sort_by(|a, b| b.interestingness.total_cmp(&a.interestingness));
