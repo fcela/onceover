@@ -159,3 +159,59 @@ def test_appears_in_the_digest():
     rng, d = _frame()
     d["y"] = _null_where(rng.normal(size=5000), rng.random(5000) < 0.3)
     assert "y is missing on" in onceover.profile(pl.DataFrame(d)).to_digest(4000)
+
+
+def _attrition(seed: int = 7, n: int = 4000) -> pl.DataFrame:
+    # Issue #506: a randomised trial whose outcome is missing on 31%
+    # of the control arm and 15% of the treated, with a `responded`
+    # flag that marks the missing rows exactly.
+    import random
+
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        t = rng.randrange(2)
+        u = rng.random()
+        kind = 0 if u < 0.70 else (1 if u < 0.85 else 2)  # always / induced / never
+        y0 = rng.gauss(35, 8) if kind == 1 else rng.gauss(50, 10)
+        responded = int(kind == 0 or (kind == 1 and t == 1))
+        y = round(y0 + 3.0 * t, 2) if responded else None
+        rows.append((t, round(0.6 * y0 + rng.gauss(20, 6), 2), responded, y))
+    return pl.DataFrame(
+        rows, schema=["treated", "baseline_score", "responded", "final_score"], orient="row"
+    )
+
+
+def test_exact_marker_does_not_hide_the_arm_pattern():
+    df = _attrition()
+    report = onceover.profile(df, target="final_score")
+    (hit,) = [
+        f
+        for f in report.findings
+        if f.get("type") == "missing_values" and f["subject"]["columns"] == ["final_score"]
+    ]
+    m = hit["evidence"][0]["metrics"]
+    assert m["pattern_column"] == "responded"
+    assert m["secondary_pattern_column"] == "treated"
+    assert "marks the missing rows exactly" in hit["claim"]
+    # The digest states the arm rates; the outcome account of the
+    # target does not absorb the statement.
+    digest = report.to_digest(8000)
+    assert "apart from responded" in digest
+    assert "treated = 0" in digest
+
+
+def test_pattern_without_an_exact_marker_is_unchanged():
+    import random
+
+    rng = random.Random(3)
+    rows = []
+    for _ in range(3000):
+        g = rng.choice(["a", "b"])
+        v = None if rng.random() < (0.4 if g == "a" else 0.05) else rng.gauss(0, 1)
+        rows.append((g, v))
+    df = pl.DataFrame(rows, schema=["group", "x"], orient="row")
+    (hit,) = [f for f in onceover.profile(df).findings if f.get("type") == "missing_values"]
+    m = hit["evidence"][0]["metrics"]
+    assert m["pattern_column"] == "group"
+    assert "secondary_pattern_column" not in m
