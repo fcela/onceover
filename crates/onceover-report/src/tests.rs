@@ -1702,23 +1702,65 @@ fn group_cap_and_hygiene_reserve_bind_under_pressure() {
         findings.push(key_on(&format!("k{i}"), 0.6));
     }
     let outcome = select_findings_counted(findings, &SelectionPolicy::default());
-    // Account admitted in full, the structure group capped at 12,
-    // hygiene admitted last up to the reserve of 20: the report
-    // is shorter than the cap rather than padded with hygiene.
-    assert_eq!(outcome.selected.len(), 15 + 12 + 20);
+    // The rationing admits the account statements in full, the
+    // structure group up to 12 and hygiene up to the reserve of
+    // 20 (47 statements); the backfill then fills the other 53
+    // slots from what it turned away in score order: the 18
+    // structure statements (0.95) and 35 hygiene statements (0.5).
+    assert_eq!(outcome.selected.len(), 100);
     assert_eq!(outcome.selected_by_class.get("account"), Some(&15));
-    assert_eq!(outcome.selected_by_class.get("structure"), Some(&12));
-    assert_eq!(outcome.selected_by_class.get("hygiene"), Some(&20));
+    assert_eq!(outcome.selected_by_class.get("structure"), Some(&30));
+    assert_eq!(outcome.selected_by_class.get("hygiene"), Some(&55));
     assert_eq!(outcome.candidates_by_class.get("account"), Some(&15));
     assert_eq!(outcome.candidates_by_class.get("structure"), Some(&30));
     assert_eq!(outcome.candidates_by_class.get("hygiene"), Some(&100));
-    // The structure group turns away 18, the first hygiene group
-    // 38 at its group cap, and the remaining 42 hygiene
-    // statements meet the filled reserve.
-    assert_eq!(outcome.group_capped.values().sum::<usize>(), 18 + 38);
-    assert_eq!(outcome.reserve_capped, 42);
-    assert_eq!(outcome.capped_by_class.get("structure"), Some(&18));
-    assert_eq!(outcome.capped_by_class.get("hygiene"), Some(&80));
+    // The counts left are the 45 hygiene statements still turned
+    // away, split between the group caps and the reserve.
+    assert_eq!(
+        outcome.group_capped.values().sum::<usize>() + outcome.reserve_capped,
+        45
+    );
+    assert!(!outcome
+        .group_capped
+        .keys()
+        .any(|k| k.starts_with("dependencies")));
+    assert_eq!(outcome.capped_by_class.get("structure"), None);
+    assert_eq!(outcome.capped_by_class.get("hygiene"), Some(&45));
+}
+
+#[test]
+fn one_candidate_past_the_cap_changes_one_statement() {
+    // 100 candidates (15 account, 30 structure in one group, 55
+    // hygiene) fit under the cap and are all selected. A 101st
+    // structure statement brings cap pressure; the report must
+    // keep 99 of the 100 statements, not drop the 18 structure
+    // statements past the group cap and the 35 hygiene statements
+    // past the reserve at once.
+    let build = |structure: usize| {
+        let mut findings = Vec::new();
+        for i in 0..15 {
+            findings.push(key_on(&format!("k{i}"), 0.6));
+        }
+        for i in 0..structure {
+            findings.push(fd_col(&format!("s{i}"), 0.95));
+        }
+        for i in 0..55 {
+            findings.push(missing_on(&format!("h{i:02}"), 0.5 - i as f64 * 1e-4));
+        }
+        findings
+    };
+    let claims = |n: usize| -> std::collections::BTreeSet<String> {
+        select_findings_counted(build(n), &SelectionPolicy::default())
+            .selected
+            .into_iter()
+            .map(|f| f.claim)
+            .collect()
+    };
+    let (under, over) = (claims(30), claims(31));
+    assert_eq!(under.len(), 100);
+    assert_eq!(over.len(), 100);
+    let lost: Vec<&String> = under.difference(&over).collect();
+    assert_eq!(lost, vec!["h54 is missing in 12% of rows"]);
 }
 
 #[test]
@@ -1815,17 +1857,31 @@ fn pressure_detector_caps_bind_under_pressure() {
     for i in 0..42 {
         findings.push(dup_on(&format!("d{i}"), 0.5));
     }
-    let outcome = select_findings_counted(findings, &SelectionPolicy::default());
-    assert_eq!(outcome.selected.len(), 15 + 25 + 20);
+    let small = SelectionPolicy {
+        max_findings: 61,
+        ..SelectionPolicy::default()
+    };
+    let outcome = select_findings_counted(findings.clone(), &small);
+    // With a cap of 61 the rationing fills 60 slots (15 account,
+    // 25 breaks, 20 hygiene) and the backfill one more, the
+    // highest-scoring statement it turned away: a breaks one.
+    assert_eq!(outcome.selected.len(), 61);
     assert_eq!(outcome.selected_by_class.get("account"), Some(&15));
-    assert_eq!(outcome.selected_by_class.get("shape"), Some(&25));
+    assert_eq!(outcome.selected_by_class.get("shape"), Some(&26));
     assert_eq!(outcome.selected_by_class.get("hygiene"), Some(&20));
-    assert_eq!(outcome.capped.get("breaks"), Some(&15));
+    assert_eq!(outcome.capped.get("breaks"), Some(&14));
     // capped_by_class counts every turned-away candidate of the
-    // class: 15 shape (the pressure cap) and 65 hygiene (the
+    // class: 14 shape (the pressure cap) and 65 hygiene (the
     // reserve).
-    assert_eq!(outcome.capped_by_class.get("shape"), Some(&15));
+    assert_eq!(outcome.capped_by_class.get("shape"), Some(&14));
     assert_eq!(outcome.capped_by_class.get("hygiene"), Some(&65));
+    // At the default cap of 100 the backfill takes the 15 breaks
+    // statements and 25 more hygiene ones.
+    let outcome = select_findings_counted(findings, &SelectionPolicy::default());
+    assert_eq!(outcome.selected.len(), 100);
+    assert_eq!(outcome.selected_by_class.get("shape"), Some(&40));
+    assert_eq!(outcome.selected_by_class.get("hygiene"), Some(&45));
+    assert_eq!(outcome.capped.get("breaks"), None);
 }
 
 #[test]
