@@ -349,6 +349,7 @@ struct Fact<'a> {
 }
 
 fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
+    let designated = designated_target(findings);
     let mut weak: Vec<(&'a Value, Vec<String>)> = Vec::new();
     let mut by_key: BTreeMap<Vec<String>, usize> = BTreeMap::new();
     let mut facts: Vec<Fact<'a>> = Vec::new();
@@ -388,6 +389,27 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
             key.insert(0, format!("scope:{scope}"));
         } else if row_duplicates {
             key.insert(0, "scope:rows".to_string());
+        }
+        // A missing-values statement on the designated target that
+        // names a pattern (missing on 31% of the control arm against
+        // 15% of the treated) relates the gap to another column.
+        // Keyed on the target alone it folds into the outcome account,
+        // which states only the missing count, and the pattern is lost
+        // (issue #506).
+        if str_field(f, "type") == Some("missing_values")
+            && designated.is_some_and(|t| cols.len() == 1 && cols[0] == t)
+        {
+            let metrics = f
+                .get("evidence")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|e| e.get("metrics"));
+            if metrics
+                .and_then(|m| str_field(m, "pattern"))
+                .is_some_and(|p| p != "co_missing")
+            {
+                key.insert(0, "missing:pattern".to_string());
+            }
         }
         if str_field(f, "type") == Some("outcome_contrast") {
             if let Some(first_ev) = f
