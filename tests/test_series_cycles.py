@@ -2,10 +2,12 @@
 
 import json
 
-import numpy as np
 import polars as pl
+import pytest
 
 import onceover
+
+np = pytest.importorskip("numpy", reason="the generated frames need numpy")
 
 
 def _issue_series(seed=0):
