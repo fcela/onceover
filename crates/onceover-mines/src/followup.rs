@@ -160,17 +160,17 @@ pub fn incomplete_followup(
     // The event-time column: same kind as the axis, present exactly
     // where the target is true, and not before the axis value.
     let mut best: Option<(usize, f64)> = None;
-    for c in 0..table.cols.len() {
-        if c == ti || c == ai || kind(&table.cols[c]) != Some(axis_kind) {
+    for (c, col) in table.cols.iter().enumerate() {
+        if c == ti || c == ai || kind(col) != Some(axis_kind) {
             continue;
         }
         let (mut agree, mut known, mut forward, mut present) = (0usize, 0usize, 0usize, 0usize);
-        for r in 0..n {
-            let (Some(y), Some(t)) = (flag[r], axis_at[r]) else {
+        for (r, (&y, &t)) in flag.iter().zip(&axis_at).enumerate() {
+            let (Some(y), Some(t)) = (y, t) else {
                 continue;
             };
             known += 1;
-            let e = instant(&table.cols[c], r);
+            let e = instant(col, r);
             if e.is_some() == y {
                 agree += 1;
             }
