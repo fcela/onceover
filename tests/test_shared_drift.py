@@ -3,10 +3,12 @@ levels while their changes are unrelated (#525)."""
 
 import json
 
-import numpy as np
 import polars as pl
+import pytest
 
 import onceover
+
+np = pytest.importorskip("numpy", reason="the generated frames need numpy")
 
 
 def _walks(seed=3, n=300):
