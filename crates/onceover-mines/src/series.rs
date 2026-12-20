@@ -527,6 +527,15 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
     if !regular {
         return out;
     }
+    // On a calendar axis, the daily, weekly and yearly cycles are
+    // fitted directly; when one is found, the trend and persistence
+    // are read from what the cycles leave (issue #523).
+    if !input.steps {
+        if let Some(cal) = crate::seasonal::calendar_cycles(&ticks, &y, modal_step) {
+            out.extend(calendar_findings(name, input, &years, &y, &cal, is_trend));
+            return out;
+        }
+    }
     // A yearly cycle in daily or hourly data lies beyond the lag scan.
     let span = ticks[n - 1] - origin;
     let year = (365.25 * MICROS_PER_DAY as f64) as i64;
@@ -591,6 +600,152 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
                 "neighbouring rows are not independent; random row splits and naive standard errors will mislead",
             ));
         }
+    }
+    out
+}
+
+/// Share of the variance left after the calendar cycles that a line
+/// must explain to be stated as a trend. Lower than [`MIN_TREND_R2`]:
+/// what the cycles leave is mostly persistent noise, against which
+/// the deflated slope test is the guard.
+const MIN_TREND_R2_AFTER_CYCLES: f64 = 0.1;
+
+fn and_join(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [a] => (*a).to_string(),
+        [a, b] => format!("{a} and {b}"),
+        _ => format!(
+            "{} and {}",
+            items[..items.len() - 1].join(", "),
+            items[items.len() - 1]
+        ),
+    }
+}
+
+/// The statements for a measure whose calendar cycles the harmonic
+/// fit found: one per cycle, then the trend (unless the plain line
+/// already stated it) and the persistence of what the cycles and the
+/// trend leave.
+fn calendar_findings(
+    name: &str,
+    input: &SeriesInput,
+    years: &[f64],
+    y: &[f64],
+    cal: &crate::seasonal::CalendarFit,
+    trend_stated: bool,
+) -> Vec<Finding> {
+    let n = y.len();
+    let axis = input.axis_name;
+    let mut out = Vec::new();
+    let kinds: Vec<&str> = cal.cycles.iter().map(|c| c.period.adjective()).collect();
+    let cycles_named = and_join(&kinds);
+    for c in &cal.cycles {
+        let at = c.period.preposition();
+        out.push(series_statement(
+            name,
+            "cycle",
+            format!(
+                "{name} follows a {} cycle along {axis}: highest {at} {} and lowest {at} {}, {:.3} apart on average; the cycle explains {:.0}% of the variance (harmonic fit with a line, autocorrelation-deflated F test, p {})",
+                c.period.adjective(),
+                c.high,
+                c.low,
+                c.range,
+                100.0 * c.share,
+                crate::dep::fmt_q(c.p_value),
+            ),
+            0.58 + 0.25 * (4.0 * c.share).min(1.0),
+            BTreeMap::from([
+                ("points".to_string(), json!(n)),
+                ("period".to_string(), json!(c.period.duration())),
+                ("cycle".to_string(), json!(c.period.adjective())),
+                ("harmonics".to_string(), json!(c.harmonics)),
+                ("lag_steps".to_string(), json!(c.lag_steps)),
+                ("variance_share".to_string(), json!(c.share)),
+                ("p_value".to_string(), json!(c.p_value)),
+                ("highest".to_string(), json!(c.high)),
+                ("lowest".to_string(), json!(c.low)),
+                ("range".to_string(), json!(c.range)),
+                (
+                    "residual_autocorrelation".to_string(),
+                    json!(cal.residual_autocorrelation),
+                ),
+                ("effective_points".to_string(), json!(cal.effective_points)),
+            ]),
+            "compare same phases of the cycle; a raw difference between two dates may only reflect it",
+        ));
+    }
+    let ys: Vec<f64> = y.iter().zip(&cal.seasonal).map(|(a, s)| a - s).collect();
+    let Some((line, slope, line_r2)) = line_fit(years, &ys) else {
+        return out;
+    };
+    let (step, step_r2) = step_fit(&ys).unwrap_or((vec![0.0; n], 0.0));
+    if !trend_stated
+        && line_r2 >= MIN_TREND_R2_AFTER_CYCLES
+        && line_r2 >= step_r2 + MIN_LINE_OVER_STEP
+    {
+        if let Some(t) = trend_test(years, &ys, &line, slope).filter(|t| t.p_value < TREND_ALPHA) {
+            out.push(series_statement(
+                name,
+                "trend",
+                format!(
+                    "{name} {} along {axis} by about {:.4} per year once its {cycles_named} {} removed; a straight line explains {:.0}% of the variance left, and the slope is distinguishable from noise (autocorrelation-deflated t-test, p {})",
+                    if slope > 0.0 { "rises" } else { "falls" },
+                    slope.abs(),
+                    if cal.cycles.len() == 1 { "cycle is" } else { "cycles are" },
+                    100.0 * line_r2,
+                    crate::dep::fmt_q(t.p_value),
+                ),
+                0.6 + 0.2 * line_r2,
+                BTreeMap::from([
+                    ("points".to_string(), json!(n)),
+                    ("slope_per_year".to_string(), json!(slope)),
+                    ("r2".to_string(), json!(line_r2)),
+                    ("level_shift_r2".to_string(), json!(step_r2)),
+                    ("slope_p_value".to_string(), json!(t.p_value)),
+                    (
+                        "residual_autocorrelation".to_string(),
+                        json!(t.residual_autocorrelation),
+                    ),
+                    ("effective_points".to_string(), json!(t.effective_points)),
+                    ("cycles_removed".to_string(), json!(kinds)),
+                ]),
+                "compare like periods rather than whole-series averages",
+            ));
+        }
+    }
+    let explained = line_r2.max(step_r2);
+    let structure_removed = explained >= MIN_TREND_R2_AFTER_CYCLES;
+    let structure = if line_r2 >= step_r2 {
+        "trend"
+    } else {
+        "level shift"
+    };
+    let residual: Vec<f64> = if structure_removed {
+        let base = if line_r2 >= step_r2 { &line } else { &step };
+        ys.iter().zip(base).map(|(a, b)| a - b).collect()
+    } else {
+        ys
+    };
+    let lag1 = autocorrelation(&residual, 1);
+    if lag1 >= MIN_PERSISTENCE_ACF.max(ACF_NOISE_MULTIPLE / (n as f64).sqrt()) {
+        out.push(series_statement(
+            name,
+            "persistence",
+            format!(
+                "{name} persists from one step to the next along {axis} once its {}{cycles_named} {} removed: lag-1 autocorrelation {lag1:.2}",
+                if structure_removed { format!("{structure} and its ") } else { String::new() },
+                if cal.cycles.len() == 1 && !structure_removed { "cycle is" } else { "cycles are" },
+            ),
+            0.5 + 0.1 * lag1.clamp(0.0, 1.0),
+            BTreeMap::from([
+                ("points".to_string(), json!(n)),
+                ("autocorrelation".to_string(), json!(lag1)),
+                ("structure_removed".to_string(), json!(structure_removed)),
+                ("cycles_removed".to_string(), json!(kinds)),
+            ]),
+            "neighbouring rows are not independent; random row splits and naive standard errors will mislead",
+        ));
     }
     out
 }

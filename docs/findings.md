@@ -1256,6 +1256,49 @@ discovery and holdout samples. See the
 [methodology](book/methodology/trajectory_slices.ipynb) and
 [case studies](book/case_studies/trajectory_slice_cases.ipynb).
 
+### Calendar cycles of a series
+
+The series detector reads a cycle from the autocorrelation of what a
+line or a level shift leaves. A weekly cycle that is small against
+persistent noise, or a yearly cycle in two years of daily data, does
+not show there. On an evenly spaced date or datetime axis the periods
+to look for are known, so each one the axis allows is fitted
+directly: a day (steps of six hours or less, over at least four
+days), a week (steps of 42 hours or less that divide a week, over at
+least four weeks) and a year (steps of two months or less, over at
+least 1.9 years). The fit is least squares on a line along the axis
+plus up to three sine and cosine pairs per day or week and two per
+year.
+
+A cycle is kept when dropping its terms costs at least 3% of the
+series' variance and the F test for those terms gives p < 0.001.
+The test is deflated for the residuals' lag-1 autocorrelation at
+the cycle's own frequency: by (1 + rho) / (1 - rho) for a yearly
+cycle in daily data, and by about one for a weekly cycle, where
+AR(1) noise has little more power than white noise. A yearly cycle
+must also repeat: the series is cut into as many equal windows as it
+spans whole years, and in each window the monthly means of what the
+line and the other cycles leave must correlate at 0.3 or better with
+the fitted cycle's monthly profile. A level collapse over one spring
+projects onto the yearly terms but fails this check. Each kept cycle
+is a `cycle` statement naming its highest and lowest weekday, month
+or hour and the distance between them. Its evidence holds `period`
+(`1 day`, `7 days` or `1 year`, spelled as the lag scan spells it),
+`cycle` (`daily`, `weekly` or `yearly`), `lag_steps`, `harmonics`,
+`variance_share`, `p_value`, `highest`, `lowest` and `range`.
+
+When a cycle is kept, the trend and the persistence are read from
+what the cycles leave. A trend is stated when a line explains at
+least 10% of that remainder (rather than the 30% asked of the raw
+series), explains more than a single level shift, and clears the
+same autocorrelation-deflated t-test at p < 0.001. Persistence is
+the lag-1 autocorrelation after the trend or level shift is also
+removed. Both list the removed cycles under `cycles_removed`. When
+no cycle is kept, the pass works as before. In the digest each
+series statement about a measure is its own line, so a cycle, a
+trend and persistence are not hidden behind a change statement on
+the same measure.
+
 ### Slice shifts
 
 A slice shift (`associations` category, type `slice_shift`)

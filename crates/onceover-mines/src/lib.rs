@@ -39,6 +39,7 @@ pub mod prism;
 pub mod regimes;
 pub mod rows;
 mod screen;
+mod seasonal;
 pub mod series;
 pub mod shape_questions;
 pub mod shapes;

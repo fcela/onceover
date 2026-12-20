@@ -405,6 +405,25 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
                 }
             }
         }
+        // The series pass describes one measure along the time axis
+        // several ways (a weekly cycle, a yearly cycle, a trend,
+        // persistence). Each is its own fact; sharing the measure's
+        // column key would leave one line for all of them, and a
+        // change statement on the same measure could hide them all.
+        let first_ev = f
+            .get("evidence")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first());
+        if first_ev
+            .and_then(|e| e.get("method"))
+            .and_then(|m| str_field(m, "detector"))
+            == Some("series")
+        {
+            let metrics = first_ev.and_then(|e| e.get("metrics"));
+            let kind = metrics.and_then(|m| str_field(m, "kind")).unwrap_or("");
+            let period = metrics.and_then(|m| str_field(m, "period")).unwrap_or("");
+            key.push(format!("series:{kind}:{period}"));
+        }
         if let Some(&slot) = by_key.get(&key) {
             let cur = facts[slot].rep;
             let new_key = (fact_precedence(f), -f64_field(f, "interestingness"));

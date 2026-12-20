@@ -438,6 +438,18 @@
    "scope": "dominant_driver",
    "limit": 860,
    "reason": "Release 0.1.8: calibrated model_failures and outcome statements shift digest finding-char density by 0.8% (870 -> 863), while gate-wide redundancy.finding_permille_target improves 9391 -> 9392."
+  },
+  {
+   "metric": "redundancy.repeated_default",
+   "scope": "total",
+   "limit": 4,
+   "reason": "Issue #523: the series pass now fits daily, weekly and yearly cycles directly and states each cycle, the trend left after the cycles, and the persistence left after both as separate lines. They share the measure's column set and the series_structure type, which this count keys on, but each states a different relation (nab-nyc-taxi: a weekly cycle and persistence beside the daily cycle; daily_level_collapse: persistence beside each measure's weekly cycle)."
+  },
+  {
+   "metric": "redundancy.repeated_target",
+   "scope": "total",
+   "limit": 1,
+   "reason": "Issue #523: the series pass now fits daily, weekly and yearly cycles directly and states each cycle, the trend left after the cycles, and the persistence left after both as separate lines. They share the measure's column set and the series_structure type, which this count keys on, but each states a different relation (bike-sharing-hourly: the rise of cnt per year once its yearly cycle is removed, beside that cycle)."
   }
  ]
 }
