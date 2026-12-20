@@ -1433,6 +1433,19 @@ The common partition is diagnostic: discovery may already have seen those rows,
 and evaluation participates in selection. It is not an independent confirmation
 sample and has no multiple-testing guarantee.
 
+The covering rules search a categorical target whose majority class
+holds 90% of rows or more only when the target model's error is at
+most 0.35 of the minority share, as for a flag set by a rule on other
+columns. On such a target only the minority classes are explained and
+a rule needs precision 0.95. Its conditions on a numeric column may
+be a threshold on the encoding's edges ("pre1 <= 33") as well as a
+bin, and once a rule is grown each numeric condition is widened to
+the threshold on the same column that covers the most positives at no
+loss of precision. In the diagnostic partition every rule needs at
+least 20 joint rows and 30 antecedent rows, except such a rare-class
+rule that holds on at least 95% of its matching rows, which needs
+only the 20 joint rows.
+
 Selection defaults to at most 100 findings, 20 conditional rules, two rules per
 outcome, and three predictive findings per target. Six per-detector caps bound
 the report's context cost: at most 25 selected statements attributed to

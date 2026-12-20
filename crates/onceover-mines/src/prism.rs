@@ -14,6 +14,24 @@ use serde_json::json;
 use crate::encode::{EncodedMatrix, MISSING};
 use crate::gbm::TargetResult;
 
+/// A target whose majority class holds at least 90% of rows is
+/// searched only when its model's error is at most this share of the
+/// minority share.
+const RARE_MAX_ERROR_SHARE: f64 = 0.35;
+/// Precision a rule needs on such a target.
+const RARE_MIN_PRECISION: f64 = 0.95;
+
+/// One rule condition on an encoded feature: a single bin, or, on a
+/// numeric feature, every bin up to an edge or above it. Threshold
+/// conditions let a rule state a cutoff ("pre1 <= 33.0") that a
+/// single bin would split into several smaller rules (issue #499).
+#[derive(Clone, Copy, PartialEq)]
+enum Cond {
+    Bin(u8),
+    AtMost(u8),
+    Above(u8),
+}
+
 pub struct PrismConfig {
     pub max_rules_per_class: usize,
     pub max_conditions: usize,
@@ -78,6 +96,54 @@ impl Mask {
     }
 }
 
+/// Whether a screened target is searched for rules: a categorical
+/// target the screen predicts at `min_target_accuracy` with at most
+/// `max_classes` classes, whose majority class holds under 90% of
+/// rows, or more when the target model's error is at most
+/// `RARE_MAX_ERROR_SHARE` of the minority share (a rare class set by
+/// a rule on other columns, issue #499).
+pub fn prism_eligible(res: &TargetResult, cfg: &PrismConfig) -> bool {
+    res.is_categorical
+        && res.metric >= cfg.min_target_accuracy
+        && res
+            .cat_ids
+            .as_ref()
+            .is_some_and(|(_, labels)| labels.len() <= cfg.max_classes)
+        && (res.baseline < 0.9 || 1.0 - res.metric <= RARE_MAX_ERROR_SHARE * (1.0 - res.baseline))
+}
+
+fn cond_predicates(enc: &EncodedMatrix, f: usize, cond: Cond) -> Vec<onceover_report::Predicate> {
+    use onceover_report::{Operator, Predicate};
+    let edge = |k: u8, operator: Operator| {
+        let transform = matches!(
+            enc.feat_dtypes.get(f).map(String::as_str),
+            Some("date" | "datetime")
+        )
+        .then(|| "day_index".to_string());
+        vec![Predicate {
+            column: enc.feat_names[f].clone(),
+            operator,
+            value: json!(enc.edges[f][k as usize]),
+            transform,
+        }]
+    };
+    match cond {
+        Cond::Bin(code) => enc.predicates(f, code),
+        Cond::AtMost(k) => edge(k, Operator::Le),
+        Cond::Above(k) => edge(k, Operator::Gt),
+    }
+}
+
+fn cond_label(enc: &EncodedMatrix, f: usize, cond: Cond) -> String {
+    let name = &enc.feat_names[f];
+    match cond {
+        Cond::Bin(code) if enc.feat_nominal[f] => format!("{name} = {}", enc.bin_label(f, code)),
+        Cond::Bin(code) => format!("{name} {}", enc.bin_label(f, code)),
+        Cond::AtMost(k) => format!("{name} <= {}", crate::fmt_float(enc.edges[f][k as usize])),
+        Cond::Above(k) => format!("{name} > {}", crate::fmt_float(enc.edges[f][k as usize])),
+    }
+}
+
 pub fn prism_rules(
     enc: &EncodedMatrix,
     targets: &[&TargetResult],
@@ -90,14 +156,24 @@ pub fn prism_rules(
         let Some((ids, labels)) = res.cat_ids.as_ref() else {
             continue;
         };
-        if res.metric < cfg.min_target_accuracy || labels.len() > cfg.max_classes {
+        // A near-majority target usually has nothing to explain; PRISM
+        // on it only finds lucky high-precision pockets (precision-first
+        // guard). The exception is a rare class the target model
+        // separates almost perfectly (see `prism_eligible`); its rules
+        // must reach `RARE_MIN_PRECISION`.
+        if !prism_eligible(res, cfg) {
             continue;
         }
-        // A near-majority target has nothing to explain; PRISM on it only
-        // finds lucky high-precision pockets (precision-first guard).
-        if res.baseline >= 0.9 {
-            continue;
-        }
+        // Threshold conditions and widening apply to rare-class
+        // targets only: elsewhere bins state the rules as before, and
+        // the extra candidates would make the chosen rule depend more
+        // on the model's driver order.
+        let rare = res.baseline >= 0.9;
+        let min_precision = if rare {
+            cfg.min_precision.max(RARE_MIN_PRECISION)
+        } else {
+            cfg.min_precision
+        };
         searched += 1;
 
         // Feature pool: the screen's driver shortlist when it
@@ -133,7 +209,7 @@ pub fn prism_rules(
         // Precompute masks: one per (feature, code) over `positions`,
         // plus one per class.
         let n_pos = positions.len();
-        let mut masks: Vec<Vec<Mask>> = Vec::with_capacity(feat_pool.len()); // [feat][code]
+        let mut masks: Vec<Vec<(Cond, Mask)>> = Vec::with_capacity(feat_pool.len());
         for &f in &feat_pool {
             let mut by_code: Vec<Mask> = Vec::new();
             for _ in 0..256 {
@@ -145,7 +221,34 @@ pub fn prism_rules(
                     by_code[c].set(i);
                 }
             }
-            masks.push(by_code);
+            let mut conds: Vec<(Cond, Mask)> = Vec::new();
+            // Thresholds on a numeric feature: bins up to edge k, and
+            // above it.
+            if rare && !enc.feat_nominal[f] {
+                for k in 0..enc.edges[f].len().min(255) {
+                    let mut at_most = Mask::new(n_pos);
+                    let mut above = Mask::new(n_pos);
+                    for (i, &p) in positions.iter().enumerate() {
+                        let c = enc.bins[f][p as usize] as usize;
+                        if c == 255 {
+                            continue;
+                        }
+                        if c <= k {
+                            at_most.set(i);
+                        } else {
+                            above.set(i);
+                        }
+                    }
+                    conds.push((Cond::AtMost(k as u8), at_most));
+                    conds.push((Cond::Above(k as u8), above));
+                }
+            }
+            for (code, m) in by_code.into_iter().enumerate() {
+                if m.count() > 0 {
+                    conds.push((Cond::Bin(code as u8), m));
+                }
+            }
+            masks.push(conds);
         }
         let mut class_masks: Vec<Mask> = Vec::with_capacity(labels.len());
         for _ in 0..labels.len() {
@@ -164,8 +267,15 @@ pub fn prism_rules(
         class_order.sort_by(|&a, &b| class_counts[b].cmp(&class_counts[a]).then(a.cmp(&b)));
         class_order.truncate(5);
 
+        let majority = class_order.first().copied();
         for &class in &class_order {
             if (class_counts[class] as usize) < cfg.min_support {
+                continue;
+            }
+            // On a rare-class target only the rare classes are
+            // explained: rules for the majority class restate its
+            // baseline.
+            if rare && Some(class) == majority {
                 continue;
             }
             let mut covered = Mask::new(n_pos);
@@ -178,7 +288,7 @@ pub fn prism_rules(
                 }
 
                 // Grow a rule via bitset ANDs.
-                let mut conds: Vec<(usize, u8)> = Vec::new(); // (feat pool idx, code)
+                let mut conds: Vec<(usize, Cond)> = Vec::new(); // (feat pool idx, condition)
                 let mut cur = Mask::new(n_pos);
                 for w in cur.words.iter_mut() {
                     *w = u64::MAX;
@@ -186,16 +296,13 @@ pub fn prism_rules(
                 let mut acc = 0.0f64;
                 let mut support = 0usize;
                 for _ in 0..cfg.max_conditions {
-                    let mut best: Option<(f64, u32, usize, u8)> = None; // (acc, cov, feat_i, code)
+                    let mut best: Option<(f64, u32, usize, usize)> = None; // (acc, cov, feat_i, cond_i)
                     for (fi, &_f) in feat_pool.iter().enumerate() {
                         if conds.iter().any(|(cf, _)| *cf == fi) {
                             continue;
                         }
-                        for (code, m) in masks[fi].iter().enumerate() {
-                            if m.count() == 0 {
-                                continue;
-                            }
-                            let m = cur.and(&masks[fi][code]);
+                        for (ci, (_, cm)) in masks[fi].iter().enumerate() {
+                            let m = cur.and(cm);
                             let hits = m.count();
                             if hits == 0 {
                                 continue;
@@ -207,18 +314,25 @@ pub fn prism_rules(
                                 continue;
                             }
                             let a = pos_hits as f64 / hits as f64;
+                            // Ties go to the column name, so the rule does not
+                            // depend on the order of the columns.
                             let better = match best {
-                                Some((ba, bc, _, _)) => {
-                                    a > ba + 1e-9 || (a > ba - 1e-9 && pos_hits > bc)
+                                Some((ba, bc, bfi, _)) => {
+                                    a > ba + 1e-9
+                                        || (a > ba - 1e-9 && pos_hits > bc)
+                                        || (a > ba - 1e-9
+                                            && pos_hits == bc
+                                            && enc.feat_names[feat_pool[fi]]
+                                                < enc.feat_names[feat_pool[bfi]])
                                 }
                                 None => true,
                             };
                             if better {
-                                best = Some((a, pos_hits, fi, code as u8));
+                                best = Some((a, pos_hits, fi, ci));
                             }
                         }
                     }
-                    let Some((a, cov, fi, code)) = best else {
+                    let Some((a, cov, fi, ci)) = best else {
                         break;
                     };
                     if conds.is_empty() && a < 0.05 {
@@ -227,8 +341,8 @@ pub fn prism_rules(
                     if !conds.is_empty() && a <= acc + 1e-9 {
                         break;
                     }
-                    conds.push((fi, code));
-                    let m = cur.and(&masks[fi][code as usize]);
+                    conds.push((fi, masks[fi][ci].0));
+                    let m = cur.and(&masks[fi][ci].1);
                     cur = m;
                     acc = a;
                     support = cov as usize;
@@ -236,22 +350,64 @@ pub fn prism_rules(
                         break;
                     }
                 }
-                if conds.is_empty() || acc < cfg.min_precision || support < cfg.min_support {
+                // Widen each condition on a numeric feature to the
+                // threshold on the same feature that covers the most
+                // positives at no loss of precision: greedy growth picks
+                // the purest bin or the purest threshold before the other
+                // conditions narrow the rows, and a cutoff rule
+                // ("pre1 <= 33") would otherwise come out as several
+                // smaller rules.
+                for slot in 0..conds.len() {
+                    let fi = conds[slot].0;
+                    if !rare || enc.feat_nominal[feat_pool[fi]] {
+                        continue;
+                    }
+                    let mut rest = Mask::new(n_pos);
+                    for w in rest.words.iter_mut() {
+                        *w = u64::MAX;
+                    }
+                    for (other, &(ofi, oc)) in conds.iter().enumerate() {
+                        if other != slot {
+                            let m = masks[ofi]
+                                .iter()
+                                .find(|(c, _)| *c == oc)
+                                .expect("condition mask");
+                            rest = rest.and(&m.1);
+                        }
+                    }
+                    let mut best_widen: Option<(u32, Cond, Mask)> = None;
+                    for (c, m) in &masks[fi] {
+                        if matches!(c, Cond::Bin(_)) {
+                            continue;
+                        }
+                        let candidate = rest.and(m);
+                        let hits = candidate.count();
+                        if hits == 0 {
+                            continue;
+                        }
+                        let pos = candidate.and(&uncovered_pos).count();
+                        let a = pos as f64 / hits as f64;
+                        if a + 1e-9 >= acc
+                            && pos as usize > support
+                            && best_widen.as_ref().is_none_or(|(bp, _, _)| pos > *bp)
+                        {
+                            best_widen = Some((pos, *c, candidate));
+                        }
+                    }
+                    if let Some((pos, c, m)) = best_widen {
+                        conds[slot] = (fi, c);
+                        support = pos as usize;
+                        cur = m;
+                    }
+                }
+                if conds.is_empty() || acc < min_precision || support < cfg.min_support {
                     break;
                 }
 
                 // Emit the rule.
                 let cond_strs: Vec<String> = conds
                     .iter()
-                    .map(|(fi, c)| {
-                        let f = feat_pool[*fi];
-                        let name = &enc.feat_names[f];
-                        if enc.feat_nominal[f] {
-                            format!("{name} = {}", enc.bin_label(f, *c))
-                        } else {
-                            format!("{name} {}", enc.bin_label(f, *c))
-                        }
-                    })
+                    .map(|(fi, c)| cond_label(enc, feat_pool[*fi], *c))
                     .collect();
                 findings.push(
                     Finding::new(
@@ -275,6 +431,7 @@ pub fn prism_rules(
                             ("discovery_score".into(), json!(acc)),
                             ("newly_covered_positives".into(), json!(support)),
                             ("rows_used".into(), json!(enc.n)),
+                            ("rare_class".into(), json!(rare)),
                         ]),
                         None,
                         Method::new(
@@ -286,7 +443,7 @@ pub fn prism_rules(
                     .with_rule(
                         conds
                             .iter()
-                            .flat_map(|(fi, code)| enc.predicates(feat_pool[*fi], *code))
+                            .flat_map(|(fi, c)| cond_predicates(enc, feat_pool[*fi], *c))
                             .collect(),
                         onceover_report::Predicate::equal(
                             res.name.clone(),
