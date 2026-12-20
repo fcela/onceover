@@ -428,9 +428,14 @@ pub fn outcome_account(
                 let basis_rows = event_rows + counts[ri];
                 let basis_rate = event_rows as f64 / basis_rows as f64;
                 claim.push_str(&format!(
-                    " The declared event is {}: {} of all rows, and {} of the {} rows carrying {} or {}.",
+                    " The declared event is {}: {} of {}, and {} of the {} rows carrying {} or {}.",
                     glossed(decl, target_name, event_label),
                     pct(event_rows as f64 / n as f64),
+                    if missing > 0 {
+                        "the rows where it is recorded"
+                    } else {
+                        "all rows"
+                    },
                     pct(basis_rate),
                     basis_rows,
                     glossed(decl, target_name, event_label),
@@ -1074,6 +1079,7 @@ fn weaker_contrasts(
         elig_total: usize,
         omnibus_p: f64,
     }
+    let target_gaps = tcodes.iter().any(Option::is_none);
     let mut prepared: Vec<Prep> = Vec::new();
     for (gi, (codes, g)) in groupings.iter().enumerate() {
         // counts[level][target level]
@@ -1184,8 +1190,15 @@ fn weaker_contrasts(
             continue;
         }
         let (_, g) = &groupings[t.gi];
+        // With gaps in the target, the pooled share is over the rows
+        // where it is recorded, not over all rows (issue #529).
+        let pooled_rows = if target_gaps {
+            format!("the rows where {target_name} is recorded")
+        } else {
+            "all rows".to_string()
+        };
         let claim = format!(
-            "{} = {}: {} is {} of {} rows, against {} of all rows.",
+            "{} = {}: {} is {} of {} rows, against {} of {pooled_rows}.",
             g.name,
             glossed(decl, &g.name, &g.labels[t.li]),
             glossed(decl, target_name, &tlabels[t.ti]),

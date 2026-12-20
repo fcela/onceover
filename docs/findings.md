@@ -1187,6 +1187,30 @@ up to 20 findings. A work cap and cooperative deadline bound the scan.
 Coverage gives the sample size, rules and rule × target comparisons
 examined, held-out proposals and caps reached.
 
+### Outcomes recorded on selected rows
+
+The outcome account states the designated outcome's shares, or its
+centre and spread, over the rows where it is recorded. When the
+missing-values statement on the outcome names a column that decides
+which rows are recorded (disease status checked for every
+test-positive and one test-negative in ten), the account says so: it
+names the column and the share of rows recorded on each side of the
+pattern. When the statement's own pattern is a column that marks the
+gaps exactly (a `verified` flag), the secondary pattern found without
+that column is used, and a gap that opens along the time axis is
+left to the incomplete follow-up statement. The two recorded shares
+must differ by at least 20 points.
+
+The account then gives the shares, or the mean, after each recorded
+row is weighted by the inverse of its side's recorded share, on the
+assumption that being recorded depends on that column alone. On the
+screening example the recorded rows put disease at 32.8% and the
+weighted share is 10.2%, against 10% in the generated data. The
+evidence carries `selected_observation` with the column, the
+condition, the recorded share on each side and the weighted figures.
+Contrast statements compare against the rows where the outcome is
+recorded, and say so, rather than against all rows.
+
 ### Trajectory slices
 
 Use `profile(df, detectors=["trajectory_slices"], target="expenses")` to
