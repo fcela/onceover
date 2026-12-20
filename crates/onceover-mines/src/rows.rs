@@ -346,6 +346,276 @@ fn near_duplicates(table: &TypedTable, findings: &mut Vec<Finding>) -> Option<St
     None
 }
 
+/// Similarity two differing strings need to count as one value
+/// misspelt: one minus the edit distance over the longer length.
+const FUZZY_SIMILARITY: f64 = 0.75;
+/// String columns that must differ (each only slightly) in a pair.
+/// One differing column is the leave-one-column-out pass's case.
+const FUZZY_MIN_DIFFERING: usize = 2;
+/// Blocks larger than this are skipped: their rows share values
+/// that do not identify a record.
+const FUZZY_MAX_BLOCK: usize = 50;
+/// Random row pairs drawn to estimate how often two rows' strings
+/// are equal or similar by chance.
+const FUZZY_CHANCE_SAMPLE: usize = 4000;
+/// Characters compared per string.
+const FUZZY_MAX_CHARS: usize = 64;
+
+/// One minus the Levenshtein distance over the longer length, on
+/// lowercased, trimmed strings of at most `FUZZY_MAX_CHARS`.
+fn similarity(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a
+        .trim()
+        .to_lowercase()
+        .chars()
+        .take(FUZZY_MAX_CHARS)
+        .collect();
+    let b: Vec<char> = b
+        .trim()
+        .to_lowercase()
+        .chars()
+        .take(FUZZY_MAX_CHARS)
+        .collect();
+    if a == b {
+        return 1.0;
+    }
+    let longer = a.len().max(b.len());
+    if longer == 0 {
+        return 1.0;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    1.0 - prev[b.len()] as f64 / longer as f64
+}
+
+/// How two rows' values in one string column compare: equal, one
+/// slightly misspelt, or different.
+#[derive(PartialEq)]
+enum Agreement {
+    Equal,
+    Similar,
+    Different,
+}
+
+fn agreement(col: &TypedCol, i: usize, j: usize) -> Agreement {
+    match (col.str_at(i), col.str_at(j)) {
+        (None, None) => Agreement::Equal,
+        (Some(a), Some(b)) if a.trim().eq_ignore_ascii_case(b.trim()) => Agreement::Equal,
+        (Some(a), Some(b)) if similarity(a, b) >= FUZZY_SIMILARITY => Agreement::Similar,
+        _ => Agreement::Different,
+    }
+}
+
+fn find_root(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
+/// Rows that repeat another row's record with small spelling
+/// differences in several text fields at once (issue #515): a
+/// customer entered twice with a typo in the name and another in the
+/// email. The leave-one-column-out pass sees only rows that differ
+/// in one column.
+///
+/// Columns unique on every row (surrogate ids) are left out. The
+/// other non-text columns form a block key, which must resolve the
+/// rows (at least half of them distinct), so a block holds rows
+/// that agree exactly on every non-text field. Within each block of
+/// at most `FUZZY_MAX_BLOCK` rows, a pair counts when every text
+/// column is equal or similar (similarity at least
+/// `FUZZY_SIMILARITY`) and at least `FUZZY_MIN_DIFFERING` of them
+/// differ. Pairs are joined into clusters, and the rows beyond one
+/// per cluster are the duplicates. The chance baseline is the pairs
+/// expected to share a block under independence of the block
+/// columns, times the probability, estimated on random row pairs,
+/// that every text column is equal or similar by chance.
+fn fuzzy_duplicates(table: &TypedTable, findings: &mut Vec<Finding>) {
+    let n = table.n;
+    if n < MIN_ROWS {
+        return;
+    }
+    let is_text = |c: &TypedCol| matches!(c, TypedCol::Str { .. } | TypedCol::StrOwned { .. });
+    let unique: Vec<bool> = table
+        .cols
+        .iter()
+        .enumerate()
+        .map(|(c, col)| {
+            col.null_count() == 0
+                && distinct_count((0..n).map(|r| value_hash(col, r, salt_of(c))).collect()) == n
+        })
+        .collect();
+    let text: Vec<usize> = (0..table.cols.len())
+        .filter(|&c| is_text(&table.cols[c]) && !unique[c])
+        .collect();
+    let block: Vec<usize> = (0..table.cols.len())
+        .filter(|&c| hashable(&table.cols[c]) && !is_text(&table.cols[c]) && !unique[c])
+        .collect();
+    if text.len() < FUZZY_MIN_DIFFERING || block.is_empty() {
+        return;
+    }
+    let keys: Vec<u64> = (0..n)
+        .map(|r| {
+            block.iter().fold(0u64, |acc, &c| {
+                acc.wrapping_add(value_hash(&table.cols[c], r, salt_of(c)))
+            })
+        })
+        .collect();
+    if (distinct_count(keys.clone()) as f64) < MIN_DISTINCT_WITHOUT * n as f64 {
+        return;
+    }
+    let mut blocks: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    for (r, k) in keys.iter().enumerate() {
+        blocks.entry(*k).or_default().push(r);
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut pairs = 0usize;
+    let mut differing: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut example: Option<(usize, usize, usize)> = None;
+    let mut groups: Vec<&Vec<usize>> = blocks.values().filter(|b| b.len() >= 2).collect();
+    groups.sort_by_key(|b| b[0]);
+    for rows in groups {
+        if rows.len() > FUZZY_MAX_BLOCK {
+            continue;
+        }
+        for (a, &i) in rows.iter().enumerate() {
+            for &j in &rows[a + 1..] {
+                let mut similar: Vec<usize> = Vec::new();
+                let mut ok = true;
+                for &c in &text {
+                    match agreement(&table.cols[c], i, j) {
+                        Agreement::Equal => {}
+                        Agreement::Similar => similar.push(c),
+                        Agreement::Different => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok || similar.len() < FUZZY_MIN_DIFFERING {
+                    continue;
+                }
+                pairs += 1;
+                for &c in &similar {
+                    *differing.entry(c).or_default() += 1;
+                }
+                if example.is_none() {
+                    example = Some((i, j, similar[0]));
+                }
+                let (ri, rj) = (find_root(&mut parent, i), find_root(&mut parent, j));
+                if ri != rj {
+                    parent[ri.max(rj)] = ri.min(rj);
+                }
+            }
+        }
+    }
+    if pairs == 0 {
+        return;
+    }
+    let mut sizes: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for r in 0..n {
+        *sizes.entry(find_root(&mut parent, r)).or_default() += 1;
+    }
+    let clusters = sizes.values().filter(|&&s| s >= 2).count();
+    let extra: usize = sizes.values().filter(|&&s| s >= 2).map(|s| s - 1).sum();
+    let bar = MIN_NEAR_DUPLICATE_ROWS.max((MIN_NEAR_DUPLICATE_SHARE * n as f64) as usize);
+    if extra < bar {
+        return;
+    }
+    // Chance: pairs sharing a block under independence, times the
+    // probability that random rows' text columns all agree or nearly so.
+    let probs: Vec<(usize, f64)> = block
+        .iter()
+        .map(|&c| (c, collision_probability(table, c)))
+        .collect();
+    let block_pairs = chance_pairs(table, usize::MAX, &probs);
+    let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let mut close = 0usize;
+    let mut drawn = 0usize;
+    for _ in 0..FUZZY_CHANCE_SAMPLE {
+        let (i, j) = (next(), next());
+        if i == j {
+            continue;
+        }
+        drawn += 1;
+        if text
+            .iter()
+            .all(|&c| agreement(&table.cols[c], i, j) != Agreement::Different)
+        {
+            close += 1;
+        }
+    }
+    let p_close = (close as f64 + 1.0) / (drawn as f64 + 1.0);
+    let chance = block_pairs * p_close;
+    if (pairs as f64) <= MIN_OVER_CHANCE * chance {
+        return;
+    }
+    let block_names: Vec<&str> = block.iter().map(|&c| table.names[c].as_str()).collect();
+    let text_names: Vec<&str> = differing.keys().map(|&c| table.names[c].as_str()).collect();
+    let example_clause = example
+        .and_then(|(i, j, c)| {
+            Some(format!(
+                ", such as {} '{}' and '{}'",
+                table.names[c],
+                table.cols[c].str_at(i)?,
+                table.cols[c].str_at(j)?
+            ))
+        })
+        .unwrap_or_default();
+    let claim = format!(
+        "{extra} rows ({:.1}% of {n}) look like another row's record entered again with small spelling differences: each agrees exactly with another row on {} and differs only slightly in {}{example_clause} ({pairs} such pairs; {} expected by chance)",
+        100.0 * extra as f64 / n as f64,
+        block_names.join(", "),
+        text_names.join(" and "),
+        fmt_chance(chance),
+    );
+    let mut columns: Vec<&str> = block_names.clone();
+    columns.extend(text_names.iter().copied());
+    findings.push(Finding::new(
+        Pattern::NearDuplicateRows,
+        BTreeMap::from([("columns".to_string(), json!(columns))]),
+        claim,
+        EvidenceBasis::Measured,
+        near_duplicate_score(extra, n, chance),
+        BTreeMap::from([
+            ("n".to_string(), json!(n)),
+            ("near_duplicates".to_string(), json!(extra)),
+            ("pairs".to_string(), json!(pairs)),
+            ("clusters".to_string(), json!(clusters)),
+            ("exact_columns".to_string(), json!(block_names)),
+            ("varying_columns".to_string(), json!(text_names)),
+            ("similarity".to_string(), json!(FUZZY_SIMILARITY)),
+            ("expected_by_chance".to_string(), json!(chance)),
+            ("over_chance".to_string(), json!(over_chance(pairs, chance))),
+        ]),
+        Some(
+            "check whether these are one entity recorded twice; counts and means per row then overstate those entities"
+                .into(),
+        ),
+        Method::new(
+            "row_consistency",
+            "blocked_text_similarity",
+            "rows blocked on exact agreement of the non-text, non-unique columns, text columns compared by edit similarity, against a chance baseline from random row pairs (onceover v0.1)",
+        ),
+    ));
+}
+
 fn fit_line(pairs: &[(f64, f64)]) -> Option<(f64, f64)> {
     let n = pairs.len() as f64;
     let (mx, my) = pairs
@@ -526,6 +796,7 @@ pub fn profile_row_consistency(
 ) -> (Vec<Finding>, String) {
     let mut findings = Vec::new();
     let skipped = near_duplicates(table, &mut findings);
+    fuzzy_duplicates(table, &mut findings);
     swapped_values(table, &mut findings, measures);
 
     let mut tight: Vec<&PairDep> = deps
