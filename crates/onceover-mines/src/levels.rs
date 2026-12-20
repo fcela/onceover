@@ -1247,7 +1247,17 @@ fn merge_across_measures(scored: Vec<(f64, Finding)>) -> Vec<(f64, Finding)> {
             let measure = m["measure_column"].as_str().unwrap_or("").to_string();
             let lm = m["level_median"].as_f64().unwrap_or(f64::NAN);
             let rm = m["rest_median"].as_f64().unwrap_or(f64::NAN);
-            let pct = if rm != 0.0 {
+            // A percent change against a median near zero is huge and
+            // says nothing (+152333% for a shift of one standard
+            // deviation); there the shift is given in pooled
+            // interquartile ranges instead (issue #563).
+            let iqrs = m.get("shift_in_pooled_iqrs").and_then(Value::as_f64);
+            let near_zero = iqrs
+                .filter(|s| *s != 0.0)
+                .is_some_and(|s| rm.abs() < 0.25 * ((lm - rm) / s).abs());
+            let pct = if near_zero {
+                format!("{:+.1} IQR", iqrs.unwrap_or(0.0))
+            } else if rm != 0.0 {
                 format!("{:+.0}%", 100.0 * (lm - rm) / rm.abs())
             } else {
                 format!(
