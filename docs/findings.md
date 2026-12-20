@@ -1026,6 +1026,31 @@ follow-up. The evidence carries `event_column`, `delay_window`,
 the check's outcome on every run that has a target and a time
 axis, including when no event-time column was found.
 
+### Observed values where a column is mostly missing
+
+A flag often marks the rows where a column is missing (nonresponse
+on `responded = 0`), and a few of those rows may still carry a
+value, recovered by a follow-up or an administrative record. Those
+values are the table's only evidence about the missing ones. The
+`missingness` detector compares them with the values on the other
+state of the flag: for each numeric column missing on 1% to 95% of
+rows and each two-valued flag whose missing rates on its two states
+differ by at least 50 points, with at least 20 observed values on
+each state. The difference is stated as a `missing_values` finding
+(algorithm `observed_by_flag`, subject the column and the flag) when
+its Welch z clears a Bonferroni bar over every column-by-flag
+comparison at a family alpha of 0.01 and it is at least 0.2 pooled
+standard deviations. When another numeric column correlates with
+the column (|r| at least 0.3 on the observed rows), the difference at
+the same value of that column is stated too, from a least-squares fit
+on it and the flag; when that adjusted difference has |t| below 3,
+the statement says the gaps look random given that column. The
+evidence carries both means and counts, the difference, `z`, `bar`,
+and `adjusted_for`, `adjusted_difference` and `adjusted_se` when
+there is an adjusting column. The values observed on the flagged
+side stand for the missing ones only if they were observed at
+random within it, which the table cannot show.
+
 ### The designated outcome
 
 Designating a target (the `target` argument) states the

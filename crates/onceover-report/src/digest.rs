@@ -369,6 +369,21 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
             k.sort();
             k
         };
+        // Observed values of a gapped column on the flag state that
+        // marks its gaps, against the other state (issue #498). Keyed
+        // on its two columns it folds into a rule or an association
+        // between the same pair, and the evidence about the missing
+        // values is lost.
+        if str_field(f, "type") == Some("missing_values")
+            && f.get("evidence")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|e| e.get("metrics"))
+                .and_then(|m| str_field(m, "pattern"))
+                == Some("observed_by_flag")
+        {
+            key.insert(0, "missing:observed".to_string());
+        }
         // A statement about rows or about the whole frame (duplicate
         // rows over the compared columns, or the support-saturation
         // statement that replaces them, a long-format layout) is not
