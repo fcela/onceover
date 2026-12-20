@@ -31,8 +31,7 @@ pub mod levels;
 pub mod missingness;
 pub mod modelfail;
 pub mod outcome;
-// Beside the outcome account it qualifies.
-pub mod selected_outcome;
+pub mod outcome_selection;
 pub mod panels;
 pub mod partition_scagnostics;
 pub mod partitions;

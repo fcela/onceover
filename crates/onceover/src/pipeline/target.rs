@@ -74,7 +74,7 @@ pub(super) fn run_target_passes(
                     state.findings.extend(f);
                     // When another column decides which rows have the
                     // outcome recorded, the account says so (#529).
-                    onceover_mines::selected_outcome::qualify_selected_outcome(
+                    onceover_mines::outcome_selection::qualify_selected_outcome(
                         table,
                         &target,
                         &mut state.findings,
