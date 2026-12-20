@@ -516,6 +516,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "first_activity", finding_type: "first_activity", definition: "Entities first become active on the measure after their first observed period." },
     FormSpec { form: "per_period_top_share", finding_type: "concentration_over_time", definition: "The share of the measure held by the top entities in each period." },
     FormSpec { form: "entity_total_tail", finding_type: "outlier_entity", definition: "The entity's total of the measure sits in the tail of the entity totals." },
+    FormSpec { form: "in_progress_spells", finding_type: "statistical", definition: "Two non-negative columns with matching distributions, a uniform share of their sum and a positive rank correlation: the time spent and the time to come in spells sampled while under way." },
     FormSpec { form: "nominal_pair", finding_type: "statistical", definition: "The association of two categorical columns." },
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
