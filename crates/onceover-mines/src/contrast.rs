@@ -843,11 +843,11 @@ fn interaction_scan(ctx: &Ctx, gi: usize, target: Option<&str>) -> (Vec<Finding>
     };
     // Grouping columns and their per-row level index.
     let mut groupings: Vec<(usize, Vec<String>, Vec<Option<usize>>)> = Vec::new();
-    for c in 0..table.cols.len() {
+    for (c, col) in table.cols.iter().enumerate() {
         if c == gi {
             continue;
         }
-        let Some(keys) = level_keys(&table.cols[c], n) else {
+        let Some(keys) = level_keys(col, n) else {
             continue;
         };
         let mut labels: Vec<String> = keys.iter().flatten().cloned().collect();
