@@ -97,3 +97,62 @@ def test_hourly_series_states_its_daily_cycle():
     cycles = _by_kind(rep).get("cycle", [])
     daily = [m for m in cycles if m.get("cycle") == "daily"]
     assert daily and daily[0]["highest"] in {"05:00", "06:00", "07:00"}
+
+
+def test_variance_change_is_read_from_what_the_fits_leave():
+    rep = onceover.profile(_issue_series(), target="sales", hints={"time": "date"})
+    (vc,) = _by_kind(rep)["variance_change"]
+    # The noise's scale changes at day 500 (2024-01-01 + 500 days =
+    # 2025-05-15), from an innovation sd of 5 to 11 under AR(0.6).
+    assert "2025-04-15" <= vc["breakpoint"] <= "2025-06-30"
+    assert vc["sd_after"] / vc["sd_before"] > 1.8
+    assert vc["p_value"] < 0.01
+    breaks = [
+        f
+        for f in json.loads(rep.to_json())["findings"]
+        if f["evidence"][0]["method"]["detector"] == "breaks" and f["type"] == "variance_change"
+    ]
+    assert breaks == []
+
+
+def test_stable_variance_states_no_change_or_spells():
+    for seed in range(5):
+        rng = np.random.default_rng(40 + seed)
+        T = 730
+        u = np.zeros(T)
+        e = rng.normal(0, 5, T)
+        for i in range(1, T):
+            u[i] = 0.9 * u[i - 1] + e[i]
+        dates = pl.date_range(
+            pl.date(2024, 1, 1), pl.date(2024, 1, 1) + pl.duration(days=T - 1), "1d", eager=True
+        )
+        t = np.arange(T)
+        y = 100 + 4 * np.sin(2 * np.pi * t / 7) + u
+        kinds = _by_kind(onceover.profile(pl.DataFrame({"date": dates, "y": y}), hints={"time": "date"}))
+        assert "variance_change" not in kinds and "spells" not in kinds, seed
+
+
+def test_switching_regimes_state_spells_and_the_recent_stretch():
+    # The two-regime series in the issue's comment: calm N(0, 1) with
+    # stay probability 0.96, turbulent N(3, 2.5) with 0.90.
+    rng = np.random.default_rng(1)
+    state, ys = 0, []
+    for _ in range(1500):
+        if state == 0 and rng.random() > 0.96:
+            state = 1
+        elif state == 1 and rng.random() > 0.90:
+            state = 0
+        ys.append(rng.normal(0, 1) if state == 0 else rng.normal(3, 2.5))
+    df = pl.DataFrame({"day": np.arange(1500), "y": ys})
+    (sp,) = _by_kind(onceover.profile(df, hints={"time": "day"}))["spells"]
+    assert sp["size_rank_autocorrelation"] >= 0.15 and sp["recent_points"] == 30
+
+
+def test_persistence_names_what_was_removed_in_order():
+    rep = onceover.profile(_issue_series(), target="sales", hints={"time": "date"})
+    claim = next(
+        f["claim"]
+        for f in _series_statements(rep)
+        if f["evidence"][0]["metrics"]["kind"] == "persistence"
+    )
+    assert "once its trend and its weekly and yearly cycles are removed" in claim

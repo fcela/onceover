@@ -1419,11 +1419,48 @@ least 10% of that remainder (rather than the 30% asked of the raw
 series), explains more than a single level shift, and clears the
 same autocorrelation-deflated t-test at p < 0.001. Persistence is
 the lag-1 autocorrelation after the trend or level shift is also
-removed. Both list the removed cycles under `cycles_removed`. When
-no cycle is kept, the pass works as before. In the digest each
+removed. Both list the removed cycles under `cycles_removed`. A
+trend read once the cycles are removed replaces the plain line's
+trend, which partial years of a yearly cycle can bias. When no cycle
+is kept, the pass works as before. In the digest each
 series statement about a measure is its own line, so a cycle, a
 trend and persistence are not hidden behind a change statement on
 the same measure.
+
+### Variance of what the fitted structure leaves
+
+On a regularly spaced axis, with or without calendar cycles, the
+series detector also tests what its fits leave (the trend or level
+shift, and any calendar cycles) for one change in variance. The test
+is the cumulative sum of squares of Inclán and Tiao with the
+long-run variance of the squares in its denominator (the kappa-2
+statistic of Sansó, Aragó and Carrion), a Bartlett kernel whose
+bandwidth comes from the squares' own lag-1 autocorrelation, so
+persistence and heavy tails in the remainder do not inflate it. Its
+null distribution is the supremum of a Brownian bridge. The change is
+stated as a `variance_change` statement when p < 0.01 and the
+standard deviations before and after differ by a factor of at least
+1.5; the location is the split where the cumulative sum departs
+furthest from a straight line, inside the middle 80% of the points.
+The claim names what was removed and gives both standard deviations;
+the evidence carries `breakpoint`, `sd_before`, `sd_after`,
+`statistic`, `p_value`, `bandwidth` and `removed`. The breaks
+detector's own variance break on the same measure, read from the raw
+series where the cycles and the trend move it, is then not stated,
+and its coverage entry says so.
+
+When no single change is stated, the pass checks whether calm and
+variable stretches alternate, as in a series that switches between
+regimes. The lag-1 autocorrelation of what the fits leave is taken
+out first (u[t] = e[t] - r e[t-1]), so persistence alone does not make
+the deviations cluster, and the sizes of the deviations are compared
+by rank, so a heavy tail does not either. A `spells` statement is
+made when the lag-1 rank autocorrelation of the sizes is at least
+0.15 and its z (the autocorrelation times the square root of the
+number of points) is at least 3.09. The claim gives the mean and
+standard deviation of the last 2% of the points (at least 20)
+against those of the whole series, since a forecast from the pooled
+figures ignores which kind of stretch the series is in.
 
 ### Slice shifts
 

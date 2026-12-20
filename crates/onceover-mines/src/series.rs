@@ -442,7 +442,7 @@ fn series_statement(
         Method::new(
             "series",
             "series_description",
-            "line and level-shift fits on the per-tick mean; a trend is stated only when the slope clears an autocorrelation-deflated t-test at p < 0.001; cycles and persistence are read from the autocorrelation of what the fits leave (onceover v0.1)",
+            "line and level-shift fits on the per-tick mean; a trend is stated only when the slope clears an autocorrelation-deflated t-test at p < 0.001; on a calendar axis, daily, weekly and yearly cycles are fitted as harmonics and kept on an autocorrelation-deflated F test, and the trend, persistence and variance are read from what the cycles leave; otherwise cycles and persistence are read from the autocorrelation of what the line or level-shift fit leaves; a variance change is stated from the cumulative sum of squares of what the fits leave, with the long-run variance of the squares, at p < 0.01 and a factor of at least 1.5 between the two sides' standard deviations (onceover v0.1)",
         ),
     )
 }
@@ -532,7 +532,21 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
     // are read from what the cycles leave (issue #523).
     if !input.steps {
         if let Some(cal) = crate::seasonal::calendar_cycles(&ticks, &y, modal_step) {
-            out.extend(calendar_findings(name, input, &years, &y, &cal, is_trend));
+            let found = calendar_findings(name, input, &ticks, &years, &y, &cal);
+            // The slope read once the cycles are removed replaces the
+            // plain line's, which partial years of a yearly cycle can
+            // bias.
+            let kind_of = |f: &Finding| {
+                f.evidence
+                    .first()
+                    .and_then(|e| e.metrics.get("kind"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            if found.iter().any(|f| kind_of(f).as_deref() == Some("trend")) {
+                out.retain(|f| kind_of(f).as_deref() != Some("trend"));
+            }
+            out.extend(found);
             return out;
         }
     }
@@ -601,7 +615,256 @@ fn measure_findings(table: &TypedTable, col: usize, input: &SeriesInput) -> Vec<
             ));
         }
     }
+    let removed = if explained < REMOVE_STRUCTURE_R2 {
+        String::new()
+    } else if line_r2 >= step_r2 {
+        "trend is".to_string()
+    } else {
+        "level shift is".to_string()
+    };
+    match variance_statement(name, input, &ticks, &residual, &removed) {
+        Some(v) => out.push(v),
+        None => out.extend(spells_statement(name, input, &y, &residual, &removed)),
+    }
     out
+}
+
+/// Family alpha of the residual variance-change test.
+const VARIANCE_ALPHA: f64 = 0.01;
+/// The smaller of the two sides' standard deviations must be at most
+/// this share of the larger for a variance change to be stated.
+const MAX_VARIANCE_SD_RATIO: f64 = 1.0 / 1.5;
+/// Each side of a stated variance change keeps this share of the points.
+const VARIANCE_TRIM: f64 = 0.1;
+
+/// A single change in the variance of a residual series.
+struct VarianceBreak {
+    /// Index of the first point after the change.
+    at: usize,
+    sd_before: f64,
+    sd_after: f64,
+    statistic: f64,
+    p_value: f64,
+    bandwidth: usize,
+}
+
+/// P(sup |Brownian bridge| > x): the Kolmogorov distribution's tail.
+fn bridge_sup_tail(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 1.0;
+    }
+    let mut sum = 0.0;
+    for j in 1..=100 {
+        let j = j as f64;
+        let term = (-2.0 * j * j * x * x).exp();
+        sum += if j as i64 % 2 == 1 { term } else { -term };
+        if term < 1e-16 {
+            break;
+        }
+    }
+    (2.0 * sum).clamp(0.0, 1.0)
+}
+
+/// One change in the variance of `e`, by the cumulative sum of
+/// squares (Inclán and Tiao) with the long-run variance of the
+/// squares in the denominator (Sansó, Aragó and Carrion's kappa-2), so
+/// persistence and heavy tails in what the fits leave do not inflate
+/// the statistic. The statistic's null distribution is the supremum
+/// of a Brownian bridge. The location is the split where the
+/// cumulative sum departs furthest from a straight line, kept inside
+/// the middle 80% of the points.
+fn variance_break(e: &[f64]) -> Option<VarianceBreak> {
+    let n = e.len();
+    if n < MIN_POINTS {
+        return None;
+    }
+    let mean = e.iter().sum::<f64>() / n as f64;
+    let sq: Vec<f64> = e.iter().map(|v| (v - mean) * (v - mean)).collect();
+    let total: f64 = sq.iter().sum();
+    let s2 = total / n as f64;
+    if s2 <= 0.0 {
+        return None;
+    }
+    // Long-run variance of the squares, Bartlett kernel, with the
+    // bandwidth set from the squares' own lag-1 autocorrelation
+    // (Andrews's AR(1) plug-in), so persistent squares get a longer
+    // window.
+    let d: Vec<f64> = sq.iter().map(|v| v - s2).collect();
+    let gamma = |lag: usize| d[lag..].iter().zip(&d).map(|(a, b)| a * b).sum::<f64>() / n as f64;
+    let rho = (gamma(1) / gamma(0)).clamp(-0.97, 0.97);
+    let alpha = 4.0 * rho * rho / ((1.0 - rho).powi(2) * (1.0 + rho).powi(2));
+    let bandwidth = ((1.1447 * (alpha * n as f64).cbrt()).ceil() as usize).clamp(1, n / 4);
+    let mut omega = gamma(0);
+    for lag in 1..=bandwidth.min(n - 1) {
+        omega += 2.0 * (1.0 - lag as f64 / (bandwidth as f64 + 1.0)) * gamma(lag);
+    }
+    if omega <= 0.0 {
+        return None;
+    }
+    let lo = ((VARIANCE_TRIM * n as f64) as usize).max(1);
+    let hi = n - lo;
+    let (mut best, mut at, mut sup) = (0.0f64, lo, 0.0f64);
+    let mut c = 0.0;
+    for (k, v) in sq.iter().enumerate() {
+        c += v;
+        let dev = (c - (k + 1) as f64 / n as f64 * total).abs();
+        sup = sup.max(dev);
+        if (lo..hi).contains(&(k + 1)) && dev > best {
+            best = dev;
+            at = k + 1;
+        }
+    }
+    let statistic = sup / (n as f64 * omega).sqrt();
+    let side = |v: &[f64]| (v.iter().sum::<f64>() / v.len() as f64).sqrt();
+    Some(VarianceBreak {
+        at,
+        sd_before: side(&sq[..at]),
+        sd_after: side(&sq[at..]),
+        statistic,
+        p_value: bridge_sup_tail(statistic),
+        bandwidth,
+    })
+}
+
+/// The statement of a change in the variance of what the fitted
+/// structure leaves, when the test clears its bar and the two sides'
+/// standard deviations differ by a factor of 1.5 or more.
+fn variance_statement(
+    name: &str,
+    input: &SeriesInput,
+    ticks: &[i64],
+    residual: &[f64],
+    removed: &str,
+) -> Option<Finding> {
+    let vb = variance_break(residual)?;
+    let (small, large) = if vb.sd_before < vb.sd_after {
+        (vb.sd_before, vb.sd_after)
+    } else {
+        (vb.sd_after, vb.sd_before)
+    };
+    if vb.p_value >= VARIANCE_ALPHA || large <= 0.0 || small / large > MAX_VARIANCE_SD_RATIO {
+        return None;
+    }
+    let label = |t: i64| {
+        if input.steps {
+            t.to_string()
+        } else {
+            tick_label(t)
+        }
+    };
+    let at = label(ticks[vb.at]);
+    let left = if removed.is_empty() {
+        format!("{name} itself")
+    } else {
+        format!("what is left of {name} once its {removed} removed")
+    };
+    Some(series_statement(
+        name,
+        "variance_change",
+        format!(
+            "the variability of {name} changes along {} at about {at}: {left} has a standard deviation of {} before and {} from then on (cumulative sum of squares with the long-run variance of the squares, p {})",
+            input.axis_name,
+            crate::fmt_float(vb.sd_before),
+            crate::fmt_float(vb.sd_after),
+            crate::dep::fmt_q(vb.p_value),
+        ),
+        0.6 + 0.1 * (large / small.max(f64::MIN_POSITIVE)).min(4.0) / 4.0,
+        BTreeMap::from([
+            ("points".to_string(), json!(residual.len())),
+            ("breakpoint".to_string(), json!(at)),
+            ("sd_before".to_string(), json!(vb.sd_before)),
+            ("sd_after".to_string(), json!(vb.sd_after)),
+            ("statistic".to_string(), json!(vb.statistic)),
+            ("p_value".to_string(), json!(vb.p_value)),
+            ("bandwidth".to_string(), json!(vb.bandwidth)),
+            ("removed".to_string(), json!(removed)),
+        ]),
+        "a single variance (one standard deviation, one interval width) misdescribes both parts; scale intervals and weights by the part of the axis they fall in",
+    ))
+}
+
+/// Spells of variability: the lag-1 rank autocorrelation of the
+/// deviations' sizes must clear this z (one-sided p about 0.001) and
+/// this size.
+const SPELL_Z: f64 = 3.09;
+const MIN_SPELL_RANK_ACF: f64 = 0.15;
+/// The recent window a spells statement describes: this share of the
+/// points, and at least this many.
+const RECENT_SHARE: f64 = 0.02;
+const MIN_RECENT_POINTS: usize = 20;
+
+/// Spells of calm and of large deviations in what the fits leave, as
+/// in a series that switches between regimes: the step-to-step
+/// persistence is removed first (u = e[t] - r e[t-1], r the lag-1
+/// autocorrelation), so persistence alone does not make the sizes of
+/// the deviations cluster, and the sizes are compared by rank, so a
+/// heavy tail does not either. Stated with the level and spread of
+/// the last stretch of the series against the whole, the facts a
+/// forecast from the series depends on.
+fn spells_statement(
+    name: &str,
+    input: &SeriesInput,
+    y: &[f64],
+    residual: &[f64],
+    removed: &str,
+) -> Option<Finding> {
+    let n = residual.len();
+    if n < MIN_POINTS {
+        return None;
+    }
+    let phi = autocorrelation(residual, 1).clamp(-0.99, 0.99);
+    let u: Vec<f64> = residual.windows(2).map(|w| w[1] - phi * w[0]).collect();
+    let mut sorted = u.clone();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let size: Vec<f64> = u.iter().map(|v| (v - median).abs()).collect();
+    let ranks = crate::dep::midranks(&size);
+    let r = autocorrelation(&ranks, 1);
+    let z = r * (ranks.len() as f64).sqrt();
+    if z < SPELL_Z || r < MIN_SPELL_RANK_ACF {
+        return None;
+    }
+    let w = ((RECENT_SHARE * n as f64) as usize)
+        .max(MIN_RECENT_POINTS)
+        .min(n / 2);
+    let stats = |v: &[f64]| {
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        let var = v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / (v.len() as f64 - 1.0);
+        (m, var.max(0.0).sqrt())
+    };
+    let (m_all, sd_all) = stats(y);
+    let (m_recent, sd_recent) = stats(&y[n - w..]);
+    let once = if removed.is_empty() {
+        String::new()
+    } else {
+        format!("its {removed} removed and ")
+    };
+    Some(series_statement(
+        name,
+        "spells",
+        format!(
+            "{name} alternates between calmer and more variable spells along {}: with {once}its step-to-step persistence ({phi:.2}) taken out, a large deviation tends to follow a large one (lag-1 rank autocorrelation of the deviations' sizes {r:.2}, z {z:.1}), so one standard deviation misdescribes the series; its last {w} steps average {} with a standard deviation of {}, against {} and {} over all {n}",
+            input.axis_name,
+            crate::fmt_float(m_recent),
+            crate::fmt_float(sd_recent),
+            crate::fmt_float(m_all),
+            crate::fmt_float(sd_all),
+        ),
+        0.55 + 0.1 * (r / 0.5).min(1.0),
+        BTreeMap::from([
+            ("points".to_string(), json!(n)),
+            ("persistence".to_string(), json!(phi)),
+            ("size_rank_autocorrelation".to_string(), json!(r)),
+            ("z".to_string(), json!(z)),
+            ("recent_points".to_string(), json!(w)),
+            ("recent_mean".to_string(), json!(m_recent)),
+            ("recent_sd".to_string(), json!(sd_recent)),
+            ("mean".to_string(), json!(m_all)),
+            ("sd".to_string(), json!(sd_all)),
+            ("removed".to_string(), json!(removed)),
+        ]),
+        "a forecast or interval from the pooled mean and standard deviation ignores which kind of spell the series is in; describe the spells (a regime or volatility model) or weight the recent stretch",
+    ))
 }
 
 /// Share of the variance left after the calendar cycles that a line
@@ -624,16 +887,16 @@ fn and_join(items: &[&str]) -> String {
 }
 
 /// The statements for a measure whose calendar cycles the harmonic
-/// fit found: one per cycle, then the trend (unless the plain line
-/// already stated it) and the persistence of what the cycles and the
-/// trend leave.
+/// fit found: one per cycle, then the trend read once the cycles are
+/// removed, and the persistence and any variance change of what the
+/// cycles and the trend leave.
 fn calendar_findings(
     name: &str,
     input: &SeriesInput,
+    ticks: &[i64],
     years: &[f64],
     y: &[f64],
     cal: &crate::seasonal::CalendarFit,
-    trend_stated: bool,
 ) -> Vec<Finding> {
     let n = y.len();
     let axis = input.axis_name;
@@ -680,10 +943,7 @@ fn calendar_findings(
         return out;
     };
     let (step, step_r2) = step_fit(&ys).unwrap_or((vec![0.0; n], 0.0));
-    if !trend_stated
-        && line_r2 >= MIN_TREND_R2_AFTER_CYCLES
-        && line_r2 >= step_r2 + MIN_LINE_OVER_STEP
-    {
+    if line_r2 >= MIN_TREND_R2_AFTER_CYCLES && line_r2 >= step_r2 + MIN_LINE_OVER_STEP {
         if let Some(t) = trend_test(years, &ys, &line, slope).filter(|t| t.p_value < TREND_ALPHA) {
             out.push(series_statement(
                 name,
@@ -727,15 +987,28 @@ fn calendar_findings(
     } else {
         ys
     };
+    // What was removed, with its verb: "weekly cycle is", "trend and
+    // its weekly cycle are", "trend and its weekly and yearly cycles
+    // are".
+    let cycle_noun = if cal.cycles.len() == 1 {
+        "cycle"
+    } else {
+        "cycles"
+    };
+    let removed = if structure_removed {
+        format!("{structure} and its {cycles_named} {cycle_noun} are")
+    } else if cal.cycles.len() == 1 {
+        format!("{cycles_named} cycle is")
+    } else {
+        format!("{cycles_named} cycles are")
+    };
     let lag1 = autocorrelation(&residual, 1);
     if lag1 >= MIN_PERSISTENCE_ACF.max(ACF_NOISE_MULTIPLE / (n as f64).sqrt()) {
         out.push(series_statement(
             name,
             "persistence",
             format!(
-                "{name} persists from one step to the next along {axis} once its {}{cycles_named} {} removed: lag-1 autocorrelation {lag1:.2}",
-                if structure_removed { format!("{structure} and its ") } else { String::new() },
-                if cal.cycles.len() == 1 && !structure_removed { "cycle is" } else { "cycles are" },
+                "{name} persists from one step to the next along {axis} once its {removed} removed: lag-1 autocorrelation {lag1:.2}"
             ),
             0.5 + 0.1 * lag1.clamp(0.0, 1.0),
             BTreeMap::from([
@@ -746,6 +1019,10 @@ fn calendar_findings(
             ]),
             "neighbouring rows are not independent; random row splits and naive standard errors will mislead",
         ));
+    }
+    match variance_statement(name, input, ticks, &residual, &removed) {
+        Some(v) => out.push(v),
+        None => out.extend(spells_statement(name, input, y, &residual, &removed)),
     }
     out
 }
