@@ -74,8 +74,11 @@ impl Cadence {
 /// an empty group, and a group covering every assigned row are
 /// reported in the pass's coverage entry rather than raising an
 /// error.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+///
+/// It is written as an object, `{"column": ..., "value": ...}`, as
+/// a `[column, value]` pair, or as a bare column name for a boolean
+/// (or 0/1) column (issue #570).
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GroupContrast {
     /// The column whose values define the group.
     pub column: String,
@@ -83,6 +86,61 @@ pub struct GroupContrast {
     /// non-boolean columns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
+}
+
+/// The shapes `contrast` accepts, named in every parse error.
+const CONTRAST_SHAPES: &str = "contrast takes a column name (a boolean or 0/1 column), a [column, value] pair, or {\"column\": <name>, \"value\": <scalar>}";
+
+impl<'de> Deserialize<'de> for GroupContrast {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let v = serde_json::Value::deserialize(d)?;
+        match v {
+            serde_json::Value::String(column) => Ok(GroupContrast {
+                column,
+                value: None,
+            }),
+            serde_json::Value::Array(items) => match items.as_slice() {
+                [serde_json::Value::String(c)] => Ok(GroupContrast {
+                    column: c.clone(),
+                    value: None,
+                }),
+                [serde_json::Value::String(c), x] => Ok(GroupContrast {
+                    column: c.clone(),
+                    value: Some(x.clone()),
+                }),
+                _ => Err(D::Error::custom(format!(
+                    "invalid contrast {}: {CONTRAST_SHAPES}",
+                    serde_json::Value::Array(items.clone())
+                ))),
+            },
+            serde_json::Value::Object(map) => {
+                if let Some(k) = map.keys().find(|k| *k != "column" && *k != "value") {
+                    return Err(D::Error::custom(format!(
+                        "unknown contrast field `{k}`: {CONTRAST_SHAPES}"
+                    )));
+                }
+                let column = match map.get("column") {
+                    Some(serde_json::Value::String(c)) => c.clone(),
+                    _ => {
+                        return Err(D::Error::custom(format!(
+                            "contrast needs a column name: {CONTRAST_SHAPES}"
+                        )))
+                    }
+                };
+                // A value of the wrong kind is reported by the contrast
+                // pass's coverage entry, not here.
+                let value = match map.get("value") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(x) => Some(x.clone()),
+                };
+                Ok(GroupContrast { column, value })
+            }
+            other => Err(D::Error::custom(format!(
+                "invalid contrast {other}: {CONTRAST_SHAPES}"
+            ))),
+        }
+    }
 }
 
 /// A declared meaning for one column: either one text for the
