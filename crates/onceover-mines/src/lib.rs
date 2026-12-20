@@ -8,6 +8,7 @@ pub mod association;
 pub mod axisbreaks;
 pub mod breaks;
 pub mod changeforest;
+pub mod circular;
 pub mod contrast;
 pub mod dates;
 pub mod deadline;

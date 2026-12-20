@@ -1048,6 +1048,28 @@ findings were reported. The detector is in the default set:
 its scans are exact quantile work in the same cost class as
 the other exact passes, and it runs at every budget.
 
+### Outcomes that wrap around
+
+A numeric outcome can wrap: an hour of the day passes midnight, a
+compass bearing passes north. Read on a line, sleep-onset hours
+clustered either side of midnight have a mean near 9:30 and a middle
+half from 0.5 to 23.2. The outcome account and the outcome contrasts
+test the target's values for a wrap at 24 and at 360: every value
+inside 0 to the period, a tenth or more of them in each end tenth of
+that range, and a middle half that shrinks to at most half its
+linear width once the values are unrolled around their circular
+mean. Hours spread over the whole day, or clustered at midday, do
+not wrap.
+
+A wrapping target is summarised on its unrolled values and shown
+back on its own scale: the account states the median, the circular
+mean, the middle half and the range across the wrap ("middle half
+23.6 to 0.724"), names the period, and gives the linear mean as the
+figure not to use. Its evidence adds `wrap_period`,
+`circular_mean` and `linear_mean`. The contrasts compare level
+medians on the unrolled values and say they are read around the
+circle. Other passes still read the column linearly.
+
 ### Incomplete follow-up
 
 A binary outcome that is recorded some time after the row's own
