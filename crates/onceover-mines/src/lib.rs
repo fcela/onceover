@@ -41,7 +41,6 @@ pub mod prism;
 pub mod regimes;
 pub mod rows;
 mod screen;
-pub mod selected_outcome;
 pub mod series;
 pub mod shape_questions;
 pub mod shapes;
