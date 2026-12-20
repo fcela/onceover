@@ -191,6 +191,7 @@ upgrades a statement to an exact constraint.
 | `entity_total_tail` | `outlier_entity` | The entity's total of the measure sits in the tail of the entity totals. |
 | `nominal_pair` | `statistical` | The association of two categorical columns. |
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
+| `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
 | `reversal` | `conditioned_association` | The pooled association reverses direction within every usable level of the stratifier. |
 | `vanishing` | `conditioned_association` | The pooled association is absent within the stratifier's levels. |
 | `within_entity` | `conditioned_association` | The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels. |
@@ -775,6 +776,42 @@ tested or not — is in the report's `associations` table
 pair-complete row count, its effect sizes, its raw and adjusted
 p-values, and its tier. Pairs involving frame-role scaffolding
 columns are in the table but, as before, earn no finding.
+
+A correlation describes the middle of a pair's joint distribution
+and says little about its tails. Two columns with a correlation of
+0.3 can land in their top 1% on the same row five times as often as
+normal (Gaussian) dependence at that correlation implies. The
+`joint_tails` check, run with the numeric screen, compares those
+corners directly. It turns each column into normal scores (ranks
+mapped through the normal quantile function, so the columns' own
+distributions do not matter), takes their correlation as the
+Gaussian dependence that matches the pair, and counts the rows in
+each corner (both high, both low, one high with the other low) at
+the 5% and 1% tail levels. The count a Gaussian copula at that
+correlation implies for each corner is computed exactly from the
+bivariate normal. A corner is stated when it holds at least ten
+rows, at least twice the implied count, and the Poisson probability
+of at least that many rows under the implied count is at most
+1e-5. Rows that come in long runs of the tail (two persistent
+series in the same excursion) make that count vary more than a
+Poisson count, so both counts are first divided by
+1 + 2 Σ r_a(k)·r_b(k), the variance inflation from the tail
+indicators' autocorrelations in row order; rows in no particular
+order have none. Both columns need at least 200 distinct values,
+and each tail must hold within 20% of its nominal share of rows: on
+a column with few values the tails are a handful of tied values,
+and the Gaussian benchmark, which assumes continuous columns, does
+not apply. The pairs are the target against every other
+numeric column, or every numeric pair on a frame with at most 12
+numeric columns and the pairs that association statements name
+otherwise; pairs whose normal-score correlation passes 0.9 are left
+out. The statement (type `statistical`, form `joint_extremes`)
+gives the corner that matches the correlation's sign at its most
+extreme stated level: the rows in it, how often one column is in
+its tail when the other is, and what Gaussian dependence implies.
+It then names the other stated corners. Each corner's counts, the
+implied count, the ratio, the inflation and the probability are in
+the evidence under `corners`.
 
 Strong statements are unconditional, so they carry a Simpson
 reversal check. For a strong pair with a signed effect, the

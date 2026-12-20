@@ -26,6 +26,7 @@ pub mod gbm;
 pub mod hotspots;
 pub mod hstat;
 pub mod ident;
+pub mod joint_tails;
 pub mod leakage;
 pub mod levels;
 pub mod missingness;

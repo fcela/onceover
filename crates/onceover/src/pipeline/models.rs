@@ -55,6 +55,21 @@ pub(super) fn run_model_passes(
             // Keep `enc` only if a downstream consumer actually needs it
             // (`extensions`, `model_failures`, or rule sampling flag).
             shared_encoding = Some(enc);
+            // Columns whose extremes coincide far more often than
+            // their correlation implies (issue #538).
+            if state.enabled("numeric_dependence") {
+                let target = state.cfg.target.clone();
+                let (f, detail) = onceover_mines::joint_tails::joint_tails(
+                    table,
+                    target.as_deref(),
+                    &prep.scaffold_excluded,
+                    &state.findings,
+                );
+                if let Some(info) = state.coverage.get_mut("dependence_screen") {
+                    info.detail.push_str(&format!("; {detail}"));
+                }
+                state.findings.extend(f);
+            }
         } else {
             state.stamp(
                 "predictability_screen",
