@@ -71,6 +71,8 @@ const MIN_MEASURE_DISTINCT: usize = 10;
 const INTERACTION_ALPHA: f64 = 0.01;
 /// Level-dependent statements per profile.
 const MAX_INTERACTIONS: usize = 3;
+/// Measure-by-grouping pairs scanned for a level-dependent contrast.
+const MAX_INTERACTION_PAIRS: usize = 256;
 /// Scale bar: the ratio of the two sides' mean absolute deviations
 /// from their medians, either way.
 const SCALE_RATIO_MIN: f64 = 1.25;
@@ -768,20 +770,78 @@ pub fn group_contrast(
     }
 }
 
-/// Level keys of a grouping column: its string value, or its numeric
-/// value rendered, per row.
-fn level_keys(col: &TypedCol, n: usize) -> Option<Vec<Option<String>>> {
-    let keys: Vec<Option<String>> = match col {
+/// The levels of a grouping column with 3 to [`MAX_INTERACTION_LEVELS`]
+/// distinct values, read exactly (a string, or a number's bits) with
+/// an early exit once the count passes the cap: the labels for
+/// display, in value order, and each row's level index. A number is
+/// shown in its shortest exact form, so two levels that differ below
+/// the usual six-decimal rendering keep distinct labels.
+fn grouping_levels(col: &TypedCol, n: usize) -> Option<(Vec<String>, Vec<Option<usize>>)> {
+    match col {
         TypedCol::Str { .. } | TypedCol::StrOwned { .. } => {
-            (0..n).map(|r| col.str_at(r).map(String::from)).collect()
+            let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+            for r in 0..n {
+                if let Some(v) = col.str_at(r) {
+                    seen.insert(v, 0);
+                    if seen.len() > MAX_INTERACTION_LEVELS {
+                        return None;
+                    }
+                }
+            }
+            if seen.len() < 3 {
+                return None;
+            }
+            for (i, slot) in seen.values_mut().enumerate() {
+                *slot = i;
+            }
+            let labels = seen.keys().map(|k| k.to_string()).collect();
+            let idx = (0..n)
+                .map(|r| col.str_at(r).and_then(|v| seen.get(v).copied()))
+                .collect();
+            Some((labels, idx))
         }
-        TypedCol::Bool { .. } => return None,
-        _ if col.is_numeric() => (0..n)
-            .map(|r| col.numeric_at(r).map(crate::fmt_float))
-            .collect(),
-        _ => return None,
-    };
-    Some(keys)
+        TypedCol::Bool { .. } => None,
+        _ if col.is_numeric() => {
+            // Keyed on the value's bits (with -0 read as 0), so
+            // distinct values are distinct levels however close.
+            let bits = |v: f64| {
+                if v == 0.0 {
+                    0.0f64.to_bits()
+                } else {
+                    v.to_bits()
+                }
+            };
+            let mut seen: BTreeMap<u64, f64> = BTreeMap::new();
+            for r in 0..n {
+                if let Some(v) = col.numeric_at(r).filter(|v| v.is_finite()) {
+                    seen.insert(bits(v), v);
+                    if seen.len() > MAX_INTERACTION_LEVELS {
+                        return None;
+                    }
+                }
+            }
+            if seen.len() < 3 {
+                return None;
+            }
+            let mut values: Vec<f64> = seen.values().copied().collect();
+            values.sort_by(f64::total_cmp);
+            let index: BTreeMap<u64, usize> = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (bits(*v), i))
+                .collect();
+            let labels = values.iter().map(|v| format!("{v}")).collect();
+            let idx = (0..n)
+                .map(|r| {
+                    col.numeric_at(r)
+                        .filter(|v| v.is_finite())
+                        .and_then(|v| index.get(&bits(v)).copied())
+                })
+                .collect();
+            Some((labels, idx))
+        }
+        _ => None,
+    }
 }
 
 struct Moments {
@@ -854,29 +914,33 @@ fn interaction_scan(ctx: &Ctx, gi: usize, target: Option<&str>) -> (Vec<Finding>
         if c == gi {
             continue;
         }
-        let Some(keys) = level_keys(col, n) else {
-            continue;
-        };
-        let mut labels: Vec<String> = keys.iter().flatten().cloned().collect();
-        labels.sort();
-        labels.dedup();
-        if labels.len() < 3 || labels.len() > MAX_INTERACTION_LEVELS {
-            continue;
+        if let Some((labels, idx)) = grouping_levels(col, n) {
+            groupings.push((c, labels, idx));
         }
-        let idx: Vec<Option<usize>> = keys
-            .iter()
-            .map(|k| k.as_ref().and_then(|k| labels.binary_search(k).ok()))
-            .collect();
-        groupings.push((c, labels, idx));
     }
+    // The scan reads every row once per measure-by-grouping pair, so
+    // a wide frame is bounded: at most MAX_INTERACTION_PAIRS pairs,
+    // measures in column order (the target alone when there is one),
+    // and the coverage clause says how many were left out.
+    let all_pairs: Vec<(usize, usize)> = measures
+        .iter()
+        .flat_map(|&m| {
+            groupings
+                .iter()
+                .enumerate()
+                .filter(move |(_, g)| g.0 != m)
+                .map(move |(gk, _)| (m, gk))
+        })
+        .collect();
+    let candidate_pairs = all_pairs.len();
+    let scanned_pairs: Vec<(usize, usize)> =
+        all_pairs.into_iter().take(MAX_INTERACTION_PAIRS).collect();
     // (grouping, measure, level, level diff, level se2, other diff, other se2, n_g, n_r)
     type Cell = (usize, usize, usize, f64, f64, f64, f64, usize, usize);
     let mut cells: Vec<Cell> = Vec::new();
-    for &m in &measures {
-        for (gc, labels, idx) in &groupings {
-            if *gc == m {
-                continue;
-            }
+    for &(m, gk) in &scanned_pairs {
+        {
+            let (gc, labels, idx) = &groupings[gk];
             let k = labels.len();
             let mut per: Vec<(Moments, Moments)> =
                 (0..k).map(|_| (Moments::new(), Moments::new())).collect();
@@ -999,8 +1063,16 @@ fn interaction_scan(ctx: &Ctx, gi: usize, target: Option<&str>) -> (Vec<Finding>
     let clause = if cells.is_empty() {
         "; the contrast's variation by level was not scanned: no grouping column with 3 to 64 levels and a numeric measure has 10 values on each side in a level".to_string()
     } else {
+        let bound = if candidate_pairs > scanned_pairs.len() {
+            format!(
+                "; {} of {candidate_pairs} measure-by-grouping pairs scanned (bound {MAX_INTERACTION_PAIRS}, measures in column order), so the levels of the rest were not tested",
+                scanned_pairs.len()
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "; variation of the contrast by level: {} levels tested over {} grouping columns and {} measures, bar |z| >= {:.2} (Bonferroni, family alpha {INTERACTION_ALPHA}), {found} cleared, {} reported (cap {MAX_INTERACTIONS})",
+            "; variation of the contrast by level: {} levels tested over {} grouping columns and {} measures, bar |z| >= {:.2} (Bonferroni, family alpha {INTERACTION_ALPHA}), {found} cleared, {} reported (cap {MAX_INTERACTIONS}){bound}",
             cells.len(),
             groupings.len(),
             measures.len(),

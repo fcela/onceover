@@ -2175,6 +2175,17 @@ impl Finding {
                     },
                 );
             }
+            Pattern::GroupContrast => {
+                // A level-dependent contrast (issue #501) names one
+                // level of its grouping column: the level is part of
+                // the statement's identity, or two levels' statements
+                // on the same columns would merge into one.
+                if metrics.get("kind").and_then(Value::as_str) == Some("interaction") {
+                    if let Some(v) = metrics.get("level") {
+                        spec.definition.insert("level".into(), v.clone());
+                    }
+                }
+            }
             Pattern::LevelContrast => {
                 // The level is part of the statement's identity:
                 // naming it in the definition keeps each level's
