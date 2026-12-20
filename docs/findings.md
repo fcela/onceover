@@ -63,7 +63,7 @@ path.
 <!-- generated:taxonomy-index -->
 | Category | Types |
 |---|---|
-| `missingness` | `missing_values`, `sentinel_values`, `predictable_missingness` |
+| `missingness` | `missing_values`, `sentinel_values`, `predictable_missingness`, `incomplete_followup` |
 | `concentration` | `value_concentration`, `modal_share`, `spike_cells`, `hotspot`, `concentration_over_time`, `outlier_entity`, `entity_specialists`, `outcome_distribution` |
 | `column_roles` | `categorical_role`, `identifier_role`, `long_format`, `duplicate_encoding` |
 | `uniqueness` | `uniqueness` |
@@ -385,6 +385,7 @@ Facets by finding type (a dash is an absent `quality_dimension`):
 |---|---|---|---|---|---|---|---|
 | `missing_values`, `sentinel_values` | `column` | `distribution` | `exact` | `unconditional` | `atemporal` | `completeness` | `deviation` |
 | `predictable_missingness` | `column` | `distribution` | `model_based` | `unconditional` | `atemporal` | `completeness` | `regularity` |
+| `incomplete_followup` | `columns` | `distribution` | `model_based` | `segment_conditioned` | `ordered` | `completeness` | `deviation` |
 | `value_concentration`, `modal_share`, `spike_cells`, `outcome_distribution` | `column` | `distribution` | `exact` | `unconditional` | `atemporal` | — | `regularity` |
 | `hotspot` | `columns` | `distribution` | `approximate` | `unconditional` | `atemporal` | — | `regularity` |
 | `categorical_role`, `identifier_role` | `column` | `role` | `inferred` | `unconditional` | `atemporal` | — | `regularity` |
