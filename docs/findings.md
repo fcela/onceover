@@ -985,9 +985,16 @@ share moves by at least 0.10 between the groups (chi-square p at
 most 1e-6). It gives both pooled means, each level's difference
 and the level share that moved. For a two-level grouping, a
 numeric column that one cut separates at 98% accuracy inside each
-group is reported with the cut in each group, since a cut that
-moves is the usual cause; the evidence carries the cells, the
-shares and the cut under `levels` and `cut`. The pass checks at
+group is reported with the cut in each group and the accuracy it
+reaches. The claim reads the change as rows moving across the cut
+only when the cut moves by at least a quarter of that column's
+standard deviation; otherwise it says only that the differences
+inside the levels mix the change between the groups with the shift
+in which rows each level holds. "Every level" is said only when
+every level was compared; otherwise the claim names how many levels
+had at least 10 rows on each side and lists only those. The
+evidence carries the cells, the shares and the cut under `levels`
+and `cut`. The pass checks at
 most 200 column pairs.
 
 Calendar parts of the frame's date axis enter the same scan

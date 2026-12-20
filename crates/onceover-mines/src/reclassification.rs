@@ -45,6 +45,10 @@ const MAX_SHARE_P: f64 = 1e-6;
 /// A single cut on a numeric column must classify the grouping this
 /// well inside each contrast group to be reported.
 const MIN_CUT_ACCURACY: f64 = 0.98;
+/// The cut must move by this many standard deviations of its column
+/// between the groups for the claim to read the change as rows moving
+/// across it.
+const MIN_CUT_MOVE_SD: f64 = 0.25;
 /// Column pairs checked at most.
 const MAX_PAIRS: usize = 200;
 
@@ -149,6 +153,11 @@ fn nice(v: f64, step: f64) -> f64 {
     }
 }
 
+/// A share as a whole percent, rounded down so it never overstates.
+fn pct_floor(x: f64) -> String {
+    format!("{:.0}%", (100.0 * x).floor())
+}
+
 fn signed(v: f64) -> String {
     if v >= 0.0 {
         format!("+{}", crate::fmt_float(v))
@@ -170,6 +179,8 @@ struct Hit {
     cuts: Option<(String, [f64; 2], f64, usize)>,
     /// Rounding step for the cuts.
     cut_step: f64,
+    /// Standard deviation of the cut column.
+    cut_sd: f64,
 }
 
 /// Checks the column pairs and returns one statement for each change
@@ -239,10 +250,13 @@ pub fn reclassification(
                 let (m0, v0) = mean_var(&c[0]);
                 let (m1, v1) = mean_var(&c[1]);
                 let var = v0 / c[0].len() as f64 + v1 / c[1].len() as f64;
-                cells.push(Some(([m0, m1], [c[0].len(), c[1].len()])));
+                // A level whose difference has no variance to weigh it
+                // is not checked, and is not listed as checked.
                 if var <= 0.0 {
+                    cells.push(None);
                     continue;
                 }
+                cells.push(Some(([m0, m1], [c[0].len(), c[1].len()])));
                 sw += 1.0 / var;
                 swd += (m1 - m0) / var;
                 covered += c[0].len() + c[1].len();
@@ -333,7 +347,7 @@ pub fn reclassification(
                     }
                 }
             }
-            let cut_step = cuts
+            let cut_sd = cuts
                 .as_ref()
                 .and_then(|(xn, _, _, _)| {
                     let xi = table.names.iter().position(|n| n == xn)?;
@@ -341,12 +355,17 @@ pub fn reclassification(
                         .filter_map(|r| table.cols[xi].numeric_at(r))
                         .filter(|v| v.is_finite())
                         .collect();
-                    let sd = mean_var(&xs).1.sqrt();
-                    (sd > 0.0).then(|| 10f64.powf((sd / 100.0).log10().round()))
+                    Some(mean_var(&xs).1.sqrt())
                 })
                 .unwrap_or(0.0);
+            let cut_step = if cut_sd > 0.0 {
+                10f64.powf((cut_sd / 100.0).log10().round())
+            } else {
+                0.0
+            };
             hits.push(Hit {
                 cut_step,
+                cut_sd,
                 a: *a,
                 b: *b,
                 a_levels: a_names.clone(),
@@ -394,8 +413,19 @@ pub fn reclassification(
             })
             .unwrap_or(0);
         let direction = if h.within > 0.0 { "rises" } else { "falls" };
+        // "Every level" only when every level was checked; otherwise
+        // the claim names the levels it covers.
+        let checked = h.cells.iter().filter(|c| c.is_some()).count();
+        let scope = if checked == h.b_levels.len() {
+            format!("inside every level of {bn}")
+        } else {
+            format!(
+                "inside each of the {checked} levels of {bn} with at least {MIN_CELL} rows on each side ({} levels have fewer and are not compared)",
+                h.b_levels.len() - checked
+            )
+        };
         let mut claim = format!(
-            "{target} barely moves between {an} = {a0} and {an} = {a1} ({} against {}, {}), yet it {direction} inside every level of {bn}: {}; the levels of {bn} hold different rows in each group ('{}' is {} of the rows at {an} = {a0} and {} at {an} = {a1})",
+            "{target} barely moves between {an} = {a0} and {an} = {a1} ({} against {}, {}), yet it {direction} {scope}: {}; the levels of {bn} hold different rows in each group ('{}' is {} of the rows at {an} = {a0} and {} at {an} = {a1})",
             f(h.pooled[0]),
             f(h.pooled[1]),
             signed(d),
@@ -404,12 +434,20 @@ pub fn reclassification(
             pct(h.shares[0][moved]),
             pct(h.shares[1][moved]),
         );
-        match &h.cuts {
-            Some((xn, cut, _, up)) => claim.push_str(&format!(
-                ". {bn} = '{}' marks {xn} above about {} at {an} = {a0} and above about {} at {an} = {a1}, so the change inside the levels comes from rows moving between them as the cut moves, not from a change in {target}: compare the groups at one cut of {xn}, or adjust for {xn} itself",
+        // The causal reading needs a cut that moves by a material amount
+        // (a quarter of the column's standard deviation); it is worded
+        // as what the moving cut can explain, at the accuracy measured.
+        let moving = h
+            .cuts
+            .as_ref()
+            .filter(|(_, cut, _, _)| (cut[1] - cut[0]).abs() >= MIN_CUT_MOVE_SD * h.cut_sd);
+        match moving {
+            Some((xn, cut, acc, up)) => claim.push_str(&format!(
+                ". {bn} = '{}' matches {xn} above about {} at {an} = {a0} and above about {} at {an} = {a1} (one cut classifies at least {} of the rows in each group), so rows moving between the levels as the cut moves can produce the change inside them with no change in {target}: compare the groups at one cut of {xn}, or adjust for {xn} itself",
                 h.b_levels[*up],
                 f(nice(cut[0], h.cut_step)),
                 f(nice(cut[1], h.cut_step)),
+                pct_floor(*acc),
             )),
             None => claim.push_str(&format!(
                 ", so the differences inside the levels of {bn} mix the change between the groups with the shift in which rows each level holds"
@@ -456,7 +494,7 @@ pub fn reclassification(
             Method::new(
                 "reclassification",
                 "within_level_vs_pooled_difference",
-                "for each two-level column and each categorical column with 2 to 8 levels: the target's difference between the two groups inside every level with at least 10 rows on each side (levels covering at least 80% of the rows), pooled with inverse-variance weights; stated when every level's difference has the same sign, the pooled within-level difference is at least 4 standard errors and 0.2 target standard deviations from zero, the pooled-table difference is at most half of it, and a level's share moves by at least 0.10 between the groups (chi-square p at most 1e-6); for a two-level grouping, a numeric column that a single cut separates at 98% accuracy inside each group is reported with its cuts (onceover v0.1)",
+                "for each two-level column and each categorical column with 2 to 8 levels: the target's difference between the two groups inside every level with at least 10 rows on each side (levels covering at least 80% of the rows), pooled with inverse-variance weights; stated when every level's difference has the same sign, the pooled within-level difference is at least 4 standard errors and 0.2 target standard deviations from zero, the pooled-table difference is at most half of it, and a level's share moves by at least 0.10 between the groups (chi-square p at most 1e-6); for a two-level grouping, a numeric column that a single cut separates at 98% accuracy inside each group is reported with its cuts, and the change is read as rows moving across the cut only when the cut moves by at least 0.25 of the column's standard deviation; levels below 10 rows on a side are not compared and the claim then names the levels it covers (onceover v0.1)",
             ),
         );
         finding.specification.form = Some("composition".into());

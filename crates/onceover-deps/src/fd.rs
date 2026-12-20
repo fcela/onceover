@@ -1625,7 +1625,7 @@ mod tests {
             .find(|f| f.claim.contains("key → code"))
             .expect("the one violation still qualifies as an AFD");
         assert!(
-            full_f.claim.contains("1 violations in 600 rows"),
+            full_f.claim.contains("holds on all but 1 of 600 rows"),
             "{}",
             full_f.claim
         );
