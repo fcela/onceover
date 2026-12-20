@@ -461,6 +461,70 @@ pub struct MultitermHit {
     pub near_within: Option<f64>,
 }
 
+fn and_join(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => (*a).to_string(),
+        [a, b] => format!("{a} and {b}"),
+        _ => format!(
+            "{} and {}",
+            names[..names.len() - 1].join(", "),
+            names[names.len() - 1]
+        ),
+    }
+}
+
+/// The consequence of an exact linear identity among at least three
+/// columns, as a kind and a sentence: a composition (the columns add
+/// up to a constant), a total and its parts, or a general linear tie.
+/// Products and ratios, near identities and identities with
+/// violations get none.
+fn linear_consequence(hit: &MultitermHit, violations: usize) -> Option<(&'static str, String)> {
+    if violations != 0 || hit.near_within.is_some() || hit.predictors.len() < 2 {
+        return None;
+    }
+    let mut all: Vec<&str> = vec![hit.target.as_str()];
+    all.extend(hit.predictors.iter().map(String::as_str));
+    let listed = and_join(&all);
+    let unit = |c: f64, v: f64| (c - v).abs() < 1e-6;
+    match hit.form {
+        "sum" if hit.coefficients.iter().all(|&c| unit(c, 1.0)) => Some((
+            "total_of_parts",
+            format!(
+                "{} is the total of its parts, so a model that uses it beside all of them cannot tell the total's effect from the parts'",
+                hit.target
+            ),
+        )),
+        "sum" | "difference" => Some((
+            "linear_tie",
+            format!(
+                "because {listed} are tied exactly, a model that uses all of them cannot tell their separate linear effects apart: only combinations are estimable, and dividing an effect among them needs a constraint from outside the data"
+            ),
+        )),
+        "linear_combination" => {
+            let parts = hit.coefficients.get(1..).unwrap_or(&[]);
+            let intercept = hit.coefficients.first().copied().unwrap_or(0.0);
+            if hit.has_intercept && intercept.abs() > 1e-9 && parts.iter().all(|&c| unit(c, -1.0)) {
+                Some((
+                    "composition",
+                    format!(
+                        "{listed} add up to {} on every row, so none can rise without the others falling: negative associations among them are partly forced, and a model cannot use all of them at once",
+                        crate::fmt_float(intercept)
+                    ),
+                ))
+            } else {
+                Some((
+                    "linear_tie",
+                    format!(
+                        "because {listed} are tied exactly, a model that uses all of them cannot tell their separate linear effects apart: only combinations are estimable, and dividing an effect among them needs a constraint from outside the data"
+                    ),
+                ))
+            }
+        }
+        _ => None,
+    }
+}
+
 fn build_multiterm_finding(hit: MultitermHit) -> Finding {
     let violations = hit.n - hit.matched;
     let agreement = if violations == 0 {
@@ -548,6 +612,14 @@ fn build_multiterm_finding(hit: MultitermHit) -> Finding {
         }
     };
 
+    // What an exact linear tie among three or more columns means for
+    // reading them (issue #530).
+    let consequence = linear_consequence(&hit, violations);
+    let claim = match &consequence {
+        Some((_, sentence)) => format!("{claim}; {sentence}"),
+        None => claim,
+    };
+
     let mut subject = BTreeMap::new();
     subject.insert("predictors".to_string(), json!(hit.predictors));
     subject.insert("target".to_string(), json!(hit.target));
@@ -558,6 +630,9 @@ fn build_multiterm_finding(hit: MultitermHit) -> Finding {
     metrics.insert("target".to_string(), json!(hit.target));
     metrics.insert("coefficients".to_string(), json!(hit.coefficients));
     metrics.insert("n".to_string(), json!(hit.n));
+    if let Some((kind, _)) = &consequence {
+        metrics.insert("consequence".to_string(), json!(kind));
+    }
     metrics.insert("matching_rows".to_string(), json!(hit.matched));
     metrics.insert("violations".to_string(), json!(violations));
     metrics.insert(

@@ -519,8 +519,10 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "in_progress_spells", finding_type: "statistical", definition: "Two non-negative columns with matching distributions, a uniform share of their sum and a positive rank correlation: the time spent and the time to come in spells sampled while under way." },
     FormSpec { form: "nominal_pair", finding_type: "statistical", definition: "The association of two categorical columns." },
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
+    FormSpec { form: "joint_extremes", finding_type: "statistical", definition: "Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
     FormSpec { form: "vanishing", finding_type: "conditioned_association", definition: "The pooled association is absent within the stratifier's levels." },
+    FormSpec { form: "within_entity", finding_type: "conditioned_association", definition: "The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels." },
 ];
 
 fn category_noun(category: Category) -> &'static str {

@@ -72,6 +72,13 @@ pub(super) fn run_target_passes(
                         onceover_mines::outcome_account(table, &target, &meta.outcome_decl);
                     state.stamp("outcome_account", PassInfo::ran(cov));
                     state.findings.extend(f);
+                    // When another column decides which rows have the
+                    // outcome recorded, the account says so (#529).
+                    onceover_mines::outcome_selection::qualify_selected_outcome(
+                        table,
+                        &target,
+                        &mut state.findings,
+                    );
                 }
                 if state.enabled("outcome_contrasts") {
                     let axis = prep
