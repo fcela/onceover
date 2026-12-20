@@ -18,6 +18,7 @@ pub mod drift;
 pub mod dtable;
 pub mod encode;
 pub mod expectations;
+pub mod fan_spread;
 pub mod fingerprints;
 mod fingerprints_drift;
 mod fingerprints_peers;

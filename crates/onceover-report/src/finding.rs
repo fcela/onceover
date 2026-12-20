@@ -517,6 +517,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "per_period_top_share", finding_type: "concentration_over_time", definition: "The share of the measure held by the top entities in each period." },
     FormSpec { form: "entity_total_tail", finding_type: "outlier_entity", definition: "The entity's total of the measure sits in the tail of the entity totals." },
     FormSpec { form: "nominal_pair", finding_type: "statistical", definition: "The association of two categorical columns." },
+    FormSpec { form: "conditional_spread", finding_type: "statistical", definition: "The spread of one numeric column changes by a factor of at least three across quantile bins of another, behind a weak pooled association." },
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
     FormSpec { form: "vanishing", finding_type: "conditioned_association", definition: "The pooled association is absent within the stratifier's levels." },

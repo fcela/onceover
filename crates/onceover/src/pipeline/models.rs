@@ -51,6 +51,21 @@ pub(super) fn run_model_passes(
             run_axis_passes(state, table, ttable, prep, meta, structural);
             run_outliers_slices_disc_drift(state, table, ttable, &enc, prep, model_basis);
             run_assoc_hotspots_clusters(state, table, &enc, prep, weights);
+            // A relation carried by the spread of a column behind a
+            // weak pooled association (issue #549).
+            if state.enabled("numeric_dependence") {
+                let target = state.cfg.target.clone();
+                let (f, detail) = onceover_mines::fan_spread::fan_spread(
+                    table,
+                    target.as_deref(),
+                    &prep.scaffold_excluded,
+                    &state.findings,
+                );
+                if let Some(info) = state.coverage.get_mut("dependence_screen") {
+                    info.detail.push_str(&format!("; {detail}"));
+                }
+                state.findings.extend(f);
+            }
 
             // Keep `enc` only if a downstream consumer actually needs it
             // (`extensions`, `model_failures`, or rule sampling flag).
