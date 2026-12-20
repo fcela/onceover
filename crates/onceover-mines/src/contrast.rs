@@ -139,10 +139,17 @@ fn membership(
             vals.iter().map(|v| v.map(|b| b == want)).collect()
         }
         TypedCol::I64 { .. } | TypedCol::U64 { .. } | TypedCol::F64 { .. } | TypedCol::Decimal { .. } => {
+            // A 0/1 column named without a value is a boolean column
+            // written as numbers: its 1 rows are the group (issue #570).
+            let zero_one = value.is_none()
+                && (0..table.n).all(|r| col.numeric_at(r).is_none_or(|v| v == 0.0 || v == 1.0))
+                && (0..table.n).any(|r| col.numeric_at(r) == Some(1.0));
+            let one = GroupValue::Number(1.0);
+            let value = if zero_one { &Some(one) } else { value };
             let Some(GroupValue::Number(x)) = value else {
                 return Err(match value {
                     None => format!(
-                        "a contrast on column '{name}' needs a value: only a boolean column defines a group without one"
+                        "a contrast on column '{name}' needs a value: only a boolean or 0/1 column defines a group without one"
                     ),
                     Some(other) => format!(
                         "the contrast value {} cannot match numeric column '{name}' of type {dtype}",
