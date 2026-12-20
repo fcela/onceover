@@ -240,6 +240,125 @@ pub fn level_scan(y: &[f64], min_seg: usize) -> Option<LevelHit> {
     best
 }
 
+/// The t statistic of a step at split `k` fitted together with a
+/// continuous trend along `x`: a line, or two joined lines bending at
+/// split `hinge` when a slope break is on record. A monotone series
+/// always has a best two-mean split with a large t; only a step that
+/// stands out from the trend is a level shift (issue #522, where a
+/// slope change from 0.8 to 0.3 was stated as a step up).
+pub fn step_t_beyond_trend(x: &[f64], y: &[f64], k: usize, hinge: Option<usize>) -> Option<f64> {
+    trend_fit(x, y, Some(k), hinge).map(|(t, _)| t)
+}
+
+/// Residual sum of squares of the continuous trend alone (a line, or
+/// two joined lines bending at `hinge`).
+pub fn trend_rss(x: &[f64], y: &[f64], hinge: Option<usize>) -> Option<f64> {
+    trend_fit(x, y, None, hinge).map(|(_, rss)| rss)
+}
+
+/// Least squares of `y` on an intercept, `x`, a hinge at split `hinge`
+/// and a step at split `step`, the last two when given. Returns the
+/// step coefficient's t statistic (0 when there is no step) and the
+/// residual sum of squares.
+fn trend_fit(
+    x: &[f64],
+    y: &[f64],
+    step: Option<usize>,
+    hinge: Option<usize>,
+) -> Option<(f64, f64)> {
+    let k = step.unwrap_or(1);
+    let n = x.len();
+    if n != y.len() || k == 0 || k >= n {
+        return None;
+    }
+    let mx = x.iter().sum::<f64>() / n as f64;
+    let sx = (x.iter().map(|v| (v - mx) * (v - mx)).sum::<f64>() / n as f64).sqrt();
+    if sx <= 0.0 {
+        return None;
+    }
+    let xs: Vec<f64> = x.iter().map(|v| (v - mx) / sx).collect();
+    let knot = hinge.filter(|&h| h > 0 && h < n).map(|h| xs[h]);
+    let row = |i: usize| -> Vec<f64> {
+        let mut r = vec![1.0, xs[i]];
+        if let Some(kn) = knot {
+            r.push((xs[i] - kn).max(0.0));
+        }
+        if step.is_some() {
+            r.push(if i >= k { 1.0 } else { 0.0 });
+        }
+        r
+    };
+    let p = 2 + usize::from(knot.is_some()) + usize::from(step.is_some());
+    let mut a = vec![vec![0.0f64; p]; p];
+    let mut b = vec![0.0f64; p];
+    for (i, &yi) in y.iter().enumerate() {
+        let r = row(i);
+        for (ai, ri) in a.iter_mut().zip(&r) {
+            for (aij, rj) in ai.iter_mut().zip(&r) {
+                *aij += ri * rj;
+            }
+        }
+        for (bi, ri) in b.iter_mut().zip(&r) {
+            *bi += ri * yi;
+        }
+    }
+    let inv = invert(&a)?;
+    let beta: Vec<f64> = inv
+        .iter()
+        .map(|row| row.iter().zip(&b).map(|(v, bj)| v * bj).sum())
+        .collect();
+    let rss: f64 = y
+        .iter()
+        .enumerate()
+        .map(|(i, &yi)| {
+            let fit: f64 = row(i).iter().zip(&beta).map(|(r, bb)| r * bb).sum();
+            (yi - fit) * (yi - fit)
+        })
+        .sum();
+    if step.is_none() {
+        return Some((0.0, rss));
+    }
+    let sigma2 = rss / (n - p) as f64;
+    let se = (sigma2 * inv[p - 1][p - 1]).sqrt();
+    (se > 0.0).then(|| (beta[p - 1] / se, rss))
+}
+
+/// Gauss-Jordan inverse of a small symmetric matrix; None when it is
+/// singular.
+fn invert(m: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
+    let p = m.len();
+    let mut aug: Vec<Vec<f64>> = m
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let mut r = row.clone();
+            r.extend((0..p).map(|j| if i == j { 1.0 } else { 0.0 }));
+            r
+        })
+        .collect();
+    for col in 0..p {
+        let pivot = (col..p).max_by(|&a, &b| aug[a][col].abs().total_cmp(&aug[b][col].abs()))?;
+        if aug[pivot][col].abs() < 1e-12 {
+            return None;
+        }
+        aug.swap(col, pivot);
+        let d = aug[col][col];
+        for v in aug[col].iter_mut() {
+            *v /= d;
+        }
+        let pivot_row = aug[col].clone();
+        for (r, row) in aug.iter_mut().enumerate() {
+            if r != col {
+                let f = row[col];
+                for (v, pv) in row.iter_mut().zip(&pivot_row) {
+                    *v -= f * pv;
+                }
+            }
+        }
+    }
+    Some(aug.into_iter().map(|r| r[p..].to_vec()).collect())
+}
+
 // ----------------------------------------------------------------
 // S2/S7: single segmented-regression slope break. The regressor is
 // the axis itself for a trend break, or another numeric column for
@@ -2012,7 +2131,21 @@ fn scan_series(
                 }
             }
             let p = scan_pvalue(hit.t.abs(), &nulls);
-            let fires = hit.t.abs() >= 8.0 && hit.shift.abs() >= 0.5 * hit.pooled_sd;
+            // The step must also stand out from the trend along the
+            // axis, bent at the slope break when one is located.
+            let hinge = slope_scan(&series.keys, y, trim)
+                .filter(|h| h.sse_ratio <= 0.90 && slope_material(h, n))
+                .map(|h| h.k);
+            // It does when it is significant fitted together with the
+            // trend, or when two flat levels fit the series better than
+            // the trend does (a step in the middle of a flat series is
+            // partly absorbed by a fitted line).
+            let step_rss = hit.pooled_sd * hit.pooled_sd * (n - 2) as f64;
+            let beyond_trend = step_t_beyond_trend(&series.keys, y, hit.k, hinge)
+                .is_some_and(|t| t.abs() >= 8.0)
+                || trend_rss(&series.keys, y, hinge).is_some_and(|rss| step_rss < rss);
+            let fires =
+                hit.t.abs() >= 8.0 && hit.shift.abs() >= 0.5 * hit.pooled_sd && beyond_trend;
             cands.push(Cand {
                 p,
                 firing: fires.then(|| Firing {

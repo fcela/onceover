@@ -80,13 +80,13 @@ path.
 
 | Category | Type or required definition | Meaning |
 |---|---|---|
-| `missingness` | Missing counts and scope in evidence | Missing observations within recorded rows: a statement for each column missing on at least 1% of rows, with the pattern behind it when one clears a Bonferroni bar (a grouping level, a numeric threshold, or a point on the time axis, from `pattern`, `pattern_column` and the rate metrics in the evidence), and blocks of columns missing on the same rows (`pattern`: `co_missing`), from the `missingness` detector; also, from the same detector, a statement when a column's missingness is predictable from the other columns (`predictable_missingness`): a gradient-boosting model of the column's missingness indicator, stated when its holdout AUC reaches 0.65, with the driver columns and their gain shares in the evidence; also, from the same detector with a target and a time axis, a statement that a delayed binary target is not yet fully observed for the latest rows (type `incomplete_followup`; below, "Incomplete follow-up"); also sentinel values standing in for missing data — one implausible value repeated in a narrow row window (the `sentinels` detector; value, count, window, and the column mean with and without it in the evidence) |
+| `missingness` | Missing counts and scope in evidence | Missing observations within recorded rows: a statement for each column missing on at least 1% of rows, with the pattern behind it when one clears a Bonferroni bar (a grouping level, a numeric threshold, or a point on the time axis, from `pattern`, `pattern_column` and the rate metrics in the evidence; when that pattern's column marks the missing rows exactly, such as a `responded` flag, the search runs again without it and the next pattern is stated after it, under `secondary_` keys in the evidence), and blocks of columns missing on the same rows (`pattern`: `co_missing`), from the `missingness` detector; also, from the same detector, a statement when a column's missingness is predictable from the other columns (`predictable_missingness`): a gradient-boosting model of the column's missingness indicator, stated when its holdout AUC reaches 0.65, with the driver columns and their gain shares in the evidence; also, from the same detector with a target and a time axis, a statement that a delayed binary target is not yet fully observed for the latest rows (type `incomplete_followup`; below, "Incomplete follow-up"); also sentinel values standing in for missing data — one implausible value repeated in a narrow row window (the `sentinels` detector; value, count, window, and the column mean with and without it in the evidence) |
 | `concentration` | Distinct counts, dominant shares, concentration measures | Concentration of a value distribution, including constants; also hotspots — cells of a 2–3 column combination holding far more rows than the marginals predict under independence (the `hotspots` detector; observed vs expected rows, ratio, and the multiplicity bar in the evidence); with weights declared through the `weights` hint, also cells whose rows carry a share of a declared weight far above their share of rows (the same detector; the weight's name, both shares, the share ratio, the weight-margin expectation for decomposition, and the multiplicity bar over cells × weights in the evidence); also two panel readings from the `series` detector's panel scan, on an entity × time grain (the frame model's grain factor, or an identifier- or dimension-role column, crossed with the time axis), which the whole-column readings cannot make because they pool the periods and never aggregate to the entity: type `concentration_over_time` with form `per_period_top_share`, for the share of each period's total of a measure held by the top group of entities (the largest ceil(1% of the entities), at least one), counting only periods in which at least half of the entities are active — a period one entity occupies alone has a top share of 100% by construction — stated when the median period's share is at least 30%, or when the mean share over the last third of periods exceeds the first third by at least 10 share points and reaches at least 20% — the claim gives the shares, the equal-split share for scale, and the largest entities of the last period; type `outlier_entity` with form `entity_total_tail`, for entities whose total of a measure over all periods is at least 10 times the typical entity's total (the median, or the upper quartile when the median is zero) and above the upper quartile plus three interquartile ranges — the claim names the entities with their totals, multiples, and shares. Both need at least 20 entities; shares need a non-negative measure with a positive total, and two-valued measures are flags, not volumes, and are not examined; also two readings from the on-request `row_clusters` pass, over the clusters of its greedy partition of the rows: type `modal_share`, for a column holding one exact value (a level, for a categorical column) on at least 90% of a cluster's non-null rows, the cluster holding at least 30 non-null observations of the column — the claim gives the value, its count and share of the cluster, and the cluster's row range, and clusters degenerate on the same column are stated in the one claim, with each cluster's value and share in the evidence; type `spike_cells`, for individual cells of a column whose log predictive density under their cluster falls more than 10 nats below the column's median log predictive density — leave-one-out under the cell's own cluster, with cells of a cluster under 30 rows scored under the largest cluster instead — at most 20 cells per column, each cell's row, value, and log predictive density in the evidence. Both carry the partition's qualification in the claim: a greedy deterministic partition whose scores are marginal-likelihood values, not posterior probabilities |
 | `column_roles` | `specification.definition.role` | Suggested interpretation of a column, supported by observations |
 | `column_roles` | Type `long_format`; `specification.definition` names `index`, `attribute`, and `measure` | The frame is in long format; pivoting on the attribute gives one column per level. At standard and deep budgets the wide form is profiled too and its findings are merged into the same report, tagged `source_form` in their evidence (coverage entry `pivot_profile`) |
 | `uniqueness` | Compared columns and equality criterion | Single-column or composite uniqueness, with any recorded repetitions |
 | `duplicates` | Subject unit, compared columns, comparison criterion, missing-value policy | Repetition under a stated comparison; also type `near_duplicate_rows` from the `row_consistency` detector, for rows repeating another on every column but one beyond what chance coincidence on the compared columns explains, with `varying_column`, the count, and `expected_by_chance` in the evidence: when the baseline is non-trivial (at least one expected pair) the claim states it together with the over-chance ratio (`over_chance` in the evidence), the score's share term is multiplied by a saturating function of the log over-chance ratio and the score is capped at 0.70 once the expected pairs exceed 1% of the rows, and a statement whose over-chance ratio is under 10 (or under 20 with a baseline above 1% of the rows) is placed in report band 3, not band 1. Exact `duplicate_rows` statements carry `distinct_rows` and `support_size` (the product of the compared columns' distinct counts, a column with missing values counting one more value) in the evidence; when a table of at least 100 rows over at least two compared columns has realised at least 90% of a support no larger than the table itself, the repeats are forced by the support and are stated as a `value_concentration` cardinality statement (detector `row_duplicates`, algorithm `support_saturation`) instead of a duplicate-rows claim |
-| `formats` | Format counts and examples | Inconsistent representations within a field; also type `content_anomaly` from the `content_anomalies` detector, with `kind` in the evidence: `numbers_as_text`, `dates_as_text`, `booleans_as_text`, `email`, `url`, `uuid`, `ipv4` (the share of values that fit and the ones that do not), `label_variants` (labels differing only in case or spacing), `possible_misspelling` (rare labels close to a common one), `long_text`, `repeated_extreme` (one value repeated at an isolated extreme), `minority_sign`, `zero_inflation`, `two_modes`, `temporal_outlier`; also granularity changes in float columns — the integer-valued share switching regime at a seam row (exact split scan; `change_row` and both shares in the evidence), from the granularity detector; and recording-process fingerprints from the `digit_fingerprints` detector: heaping on round multiples (against the 1/unit share; for integer columns under 200 in magnitude, against the counts of the values one and two units from each multiple of 5 and 10, with the largest heap points in the evidence), terminal-digit preference, and Benford first-digit deviation on eligible columns (observed shares against their baselines in the evidence); and boundary mass from the `boundary_mass` detector: a value piled at a numeric column's observed minimum or maximum (or, in a zero-inflated column, an unusual interior mass point) whose count dominates the median count of its nearest distinct values — the pile's count and share, the local baseline, the bulk's span and quartiles, and example rows in the evidence; the claim states the pile-up as observed and the interpretation names a recording cap or floor as one possible cause, never as the conclusion |
+| `formats` | Format counts and examples | Inconsistent representations within a field; also type `content_anomaly` from the `content_anomalies` detector, with `kind` in the evidence: `numbers_as_text`, `dates_as_text`, `booleans_as_text`, `email`, `url`, `uuid`, `ipv4` (the share of values that fit and the ones that do not), `label_variants` (labels differing only in case or spacing), `possible_misspelling` (rare labels close to a common one), `long_text`, `repeated_extreme` (one value repeated at an isolated extreme), `minority_sign`, `zero_inflation`, `two_modes`, `temporal_outlier`; also granularity changes in float columns — the integer-valued share switching regime at a seam row (exact split scan; `change_row` and both shares in the evidence), from the granularity detector; and recording-process fingerprints from the `digit_fingerprints` detector: heaping on round multiples (against the 1/unit share; for integer columns under 200 in magnitude, against the counts of the values one and two units from each multiple of 5 and 10, with the largest heap points in the evidence), terminal-digit preference, and Benford first-digit deviation on eligible columns (observed shares against their baselines in the evidence); and boundary mass from the `boundary_mass` detector: a value piled at a numeric column's observed minimum or maximum (or, in a zero-inflated column, an unusual interior mass point) whose count dominates the median count of its nearest distinct values — the pile's count and share, the local baseline, the bulk's span and quartiles, and example rows in the evidence; the claim states the pile-up as observed and the interpretation names a recording cap or floor as one possible cause, never as the conclusion; the same detector also reports bunching (`boundary: bunching` in the evidence): on round-width bins of the 1st to 99th percentile range, excess mass in 1 to 3 bins just below an interior edge and missing mass in 1 to 8 bins just above it, against a cubic fitted to the 10 bins either side (used only where it fits them and none is empty), reported when both clear their Poisson bars (8 and 5 standard errors), the excess is at least 0.5% of the values, and the two masses agree within a factor of 4 — the threshold, the observed and expected counts on each side, and both masses in the evidence |
 | `dependencies` | Type `functional` | Inputs determine a target through a value mapping, subject to scope, comparison, tolerance and exceptions, from the `functional_dependencies` detector |
 | `dependencies` | Type `affine` | One column is an affine function of another on the evaluated rows, from the `identities` detector's pairwise fits, stated with its coefficients in the evidence |
 | `dependencies` | Type `arithmetic_identity` | An exact arithmetic identity over two or three terms — unit-coefficient sums and differences, products, ratios, and fitted linear combinations — or an exact decomposition of four to eight parts, from the `identities` detector; decompositions are found by a components-first search: candidate parts are the columns lying between zero and the target on at least 99% of sampled rows where both are present (a part cannot exceed the whole), at most 24 of them by mean share of the target, assembled by subtracting parts from the target on the sample and verified on every row under the same exactness standard (at least 99.9% of complete rows within the identity tolerance) |
@@ -99,7 +99,7 @@ path.
 | `associations` | Type `statistical` | Statistical association without claiming a particular mapping |
 | `associations` | Type `period_association`; period column, period labels, statistic | A numeric association whose strength changes between periods |
 | `associations` | Type `group_contrast`; group column and value, group and rest row counts in the evidence | A declared subset of the rows against the rest of the table on one column, from the `group_contrast` detector (in the default set, triggered by `hints.contrast`): means and medians with Cohen's d, the spread and, for at most 10 distinct values, the level shares for numeric columns, level shares for categorical columns, the true share for boolean columns; reported only at the stated bars (below, "Group contrast") |
-| `associations` | Type `conditioned_association`; the pair, the stratifier, the pooled and within-level effects, and the `simpson` payload in the evidence | A pooled association that does not survive conditioning on a categorical column, from the Simpson check in the `numeric_dependence` and `association_rules` screens: form `reversal` when the direction reverses within every usable level of the stratifier, form `vanishing` when the association is absent within every usable level and the combined within effect is certified near zero (below, "Tested associations") |
+| `associations` | Type `conditioned_association`; the pair, the stratifier, the pooled and within-level effects, and the `simpson` payload in the evidence | A pooled association that does not survive conditioning on a categorical column, from the Simpson check in the `numeric_dependence` and `association_rules` screens: form `reversal` when the direction reverses within every usable level of the stratifier, form `vanishing` when the association is absent within every usable level and the combined within effect is certified near zero; with a designated target, also form `within_entity`: the pooled association against the association within the levels of a key column on panel data, reversed or mostly between levels (below, "Tested associations") |
 | `associations` | Type `slice_shift`; the slice's conditions as structured predicates in the statement definition, the form (`tail_shift`, `median_shift`, `level_share`, `marginal_distribution_shift`, `categorical_distribution_shift`, or `rare_level_shift`) in the statement form, search-half, held-out-half and full-sample statistics in the evidence | A searched subset of the rows — a conjunction of categorical levels and numeric thresholds — under which a target column's distribution differs from the table-wide one, from the on-request `slice_shifts` detector: the share of the slice's rows above the target's 95th percentile, or the slice median's shift in IQR units, for numeric targets; a level's share within the slice against its table-wide rate, for categorical targets. A slice is stated only when the shift clears the search bars on one half of a deterministic split of the shared sample and reappears at the confirmation bars on the held-out half, with Benjamini–Hochberg q ≤ 0.05 over the confirmation family; slices with identical row sets are stated once, and the coverage entry states how many slice × target candidates were searched. The `distribution_slices` detector compares numeric or categorical distributions inside the slice with its complement and confirms a discovery-selected contrast on held-out rows (below, “Distribution slices”) |
 | `associations` | Type `level_contrast`; grouping column, level, measure column, form, level and pooled-rest medians and IQRs, the shift in pooled IQRs, the IQR ratio, rank-sum p- and q-values in the evidence | One level of a low-cardinality categorical against the pooled rest of the rows on one numeric measure, from the `level_contrasts` detector: form `location` when the level's median clears 0.5 pooled IQRs from the rest's, form `scale` when its IQR ratio clears 1.5 or 2/3 with medians in agreement, form `location_scale` when both clear, and form `constant_multiple` when the level's nine decile quotients against the rest concentrate at one quotient at least 1.25x from 1 — the unit-error shape. Calendar parts of the frame's date axis (day of week, month of year, hour of day) enter as groupings of the same scan (below, "Per-level contrasts") |
 | `associations` | Type `axis_shape`; `shape_form`, axis and response, Spearman rho and isotonic improvement in the evidence; form `saturating` adds the located knee, the two segment slopes and their ratio, and the bootstrap stability shares | The shape of a numeric response along an ordered axis, from the `ordered_axis` detector: `monotone` when the Spearman correlation and the isotonic fit over 20 equal-frequency bin medians both clear their bars, `monotone_with_reversal_blocks` when named adjacent bin-median moves against the trend exceed a quarter of the response's interquartile range (the blocks are the `reversal_blocks` payload), `non_monotone_reversal` when a block exceeds half the interquartile range, and `saturating` (or the weaker `rises_then_flattens` with no located knee) when a continuous two-segment fit on the bin medians bends to a post-knee slope at most 0.35 of the pre-knee slope and the bend is stable under row bootstrap. Any numeric column can be the axis; the statement is about the typical response, not a fitted model of individual rows |
@@ -110,7 +110,7 @@ path.
 | `anomalies` | Type `extreme_value`; extreme values and their row indices, the bulk edge and the isolation gap in the evidence | A value isolated from the bulk of its column, or from the bulk within one categorical subset, from the `outliers` detector; the claim states the gap as a multiple of the subset's central spread (p90-p10) |
 | `anomalies` | Type `categorical_outlier`; the context (one to three condition levels), the dominant level and its share, and the pattern-breaking rows with their values in the evidence | A categorical value contradicting its context's near-universal pattern, from the `outliers` detector: within the context one level of the column holds at least 99% of at least 30 rows, and at most 3 rows break it. Contexts are conjunctions of levels from the conditioning columns whose single levels come closest to the bar; findings are ranked by binomial significance against the dominant level's global rate, at most 3 per column; a context is reported only when it adds a row no earlier statement about the column named, and it lists every row breaking its pattern. In a default run every level the breaking rows carry must also be rare in the column overall — at or below 1% of the column's values, the share the content pass uses for a rare label; a statement whose deviating level is common overall is withheld, counted in the `outliers` coverage entry, and naming the `outliers` detector explicitly states it as before |
 | `ordering` | Direction, strictness and missing-value policy | Order of values within the existing row sequence; also the backfill shape — a column ordered except for a late block whose values return to earlier territory (at most 3 descents, no post-seam value above the pre-seam peak), reported with the seam row and tail length in the evidence |
-| `changes` | Type `residual_shift`; reference model and compared groups. Types `level_shift`, `trend_change`, `variance_change`; breakpoint in the statement definition. Type `transient_excursion`; event start, end and peak in the statement definition | Dated residual shifts; level, trend, and variance breaks in a series itself along a date, datetime, or integer-year axis from the breaks detector; short excursions from a local baseline (seasonal or rolling-median) from the same detector, kept only when the series flags few lone points or the event's flagged points cluster beyond the series' scattered background (a Bonferroni-corrected binomial tail), so a heavy-tailed column's ordinary tail is not reported as events; type `step_discontinuity` with form `step` for a cross-sectional level jump of a `measure` column across a threshold in another numeric column, from the discontinuities detector, or at the deep budget across a line in two columns; type `predictor_drift` with form `drift` for drift of a target's predictors along a declared time axis, from the drift detector; type `joint_distribution_change` for a change in the joint distribution of the measure columns along the time axis, from the on-request `distribution_change` detector — binary segmentation whose gain at a candidate split is the log-likelihood ratio of a random forest trained to distinguish the rows before the split from the rows after it (Londschien, Bühlmann & Kovács's classifier-based changepoint detection), one finding per split kept when the permutation p-value of its segment's maximum gain (199 permutations, fixed seed) is at most 0.01, with the breakpoint in the statement definition and the split's gain, p-value, segment boundaries, and the full segmentation in the evidence; the statement needs no change in any single measure's level, trend, or variance — a covariance change at constant marginals is the case it exists for — and its gain and p-value are model outputs, not recounted by `report.verify`, which marks the statement `not_checkable` like the breaks statements; the pass reads complete rows in axis order (at most 10,000, or 20,000 at the deep budget, past which a stride sample in axis order is segmented and coverage states it), segments at most 32 measures jointly, splits no segment shorter than 30 rows, evaluates at most 512 segments, and states at most 10 splits — the largest by classifier gain, with the total number of significant splits in the coverage entry and in each finding's evidence; type `ordered_partition` with form `recursive_partition` for a model-based recursive partition of a numeric response along a date, datetime, or integer-year axis — per-node level + linear-trend fits; splits in the statement definition with their F statistics and gain shares, each split either a break date on the axis or a bipartition of a categorical dimension's levels ordered by their within-level fitted level; leaves in the evidence with period, dimension conditions on the path from the root, row count, level at period start and slope per year — from the ordered_partitions detector; type `series_structure` from the `series` detector, describing a whole series along the axis, with `kind` in the evidence: `trend` (stated only when the slope also clears an autocorrelation-deflated t-test at p < 0.001, with `slope_p_value`, `residual_autocorrelation` and `effective_points` in the evidence), `cycle`, `persistence`, `new_level`, `ended_level`, `share_shift`, and — on an entity × time grain — `entity_trend` and `entity_break`, the trend and level-break checks run per entity on the examined measures — ranked by entity × tick observations, the principal measure (the most observations) first, then the rest by count, at most 8 per entity column — and on each entity column the frame model supplies (the grain's entity column first, then identifier- and dimension-role candidates), naming the entities that carry each pattern with `entity_column`, `direction`, `entities_with_pattern` and `entities_tested` in the evidence; when a measure's per-entity evidence on the first entity column is mixed, its aggregate `trend` statement says so (no entity carries it, or a minority does, with the counts in its evidence); type `one_way_flag` with form `absorbing_state` from the `series` detector's panel scan, for a boolean or 0/1 flag on an entity × time grain (the frame model's grain factor, or an identifier- or dimension-role column, crossed with the time axis) that switches off-to-on within entities and never on-to-off: the claim names the flag and the entity column, counts the entities showing an onset, and states that no on-to-off transition occurs; where a measure is associated with the flag — zero or missing on every pre-onset row for at least 80% of the onset entities that have pre-onset rows, and positive at or after onset for at least half of the onset entities — the claim also states the lag in axis periods from onset to first positive activity, as a median and middle half, with the count of entities that never turn positive; types `entry_block` and `exit_block` with forms `entry_block` and `exit_block` from the same panel scan, for a block of entities first (or last) appearing in one axis period — at least 5 entities, at least four times the median per-period count for that direction (the first period excluded for entries, since every founding entity first appears there; the last period excluded for exits, since entities present there are still under observation), and at least 2% of all entities: the claim names the period, the count, and its share of all entities, and the evidence carries the per-period entry and exit counts for the whole axis; type `first_activity` with form `first_activity` from the same scan, where a measure exists (a two-valued numeric column other than the 0/1 flag pair is a measure for this scan, under the frame model's stated rule in `report-schema.md`, "The frame model"): each entity's first active period on the principal measure (the measure with the most entities ever active; active means non-zero for a numeric measure, true for a boolean, present otherwise) against its first observed period, reported when at least 3 entities start late and late starters are at least 10% of the entities that ever become active, with the lag as a median and middle half, the counts starting on entry and never becoming active, and every entity's first, last, and first-activity periods in the evidence; or cluster differences from the on-request `row_clusters` pass; types `slope_break`, `regime_contrast`, and `spike_contrast` from the `ordered_axis` detector, which scans numeric responses along an ordered axis — a declared `hints.ordered_axis` column, a date or datetime column, an integer-year column, a strictly increasing integer sequence, a categorical column with a declared `hints.level_order` level order, in that precedence — with the breaks scans widened to sequence axes: `slope_break` for a located change in the slope of the response's regression on another numeric column (or on the axis itself), from a single-break segmented fit whose breakpoint range holds every split within 3.84 residual variances of the best and whose two segment slope intervals do not overlap; `regime_contrast` for a fixed-window contrast — the mean over a pre-registered window against the mean over the window before it, the windows anchored at scan-proposed break locations or calendar boundaries and never searched — stated as an episode with its end when the series reverts; `spike_contrast` for a short window (at most 6 axis points) whose mean jumps against a season-matched baseline (the same window one seasonal period earlier) and reverts afterwards — without reversion the event is a level shift and the level scan owns it. The same detector also states `level_shift` and `trend_change` findings on axes the breaks pass does not scan (supported numeric axes and single categorical levels), with the same statement forms; a per-slice statement names its `slice_column` and `slice_value` in the evidence and is stated only when the pooled series does not show the same event at the same location. All of the battery's statistics are calibrated against shuffled-axis nulls and adjusted together (Benjamini–Hochberg over the evaluated family, whose size is in each finding's evidence), firings at nearby locations are merged into one statement per event with the merged statistics named in the `corroboration` evidence entry, at most 3 events are stated per response and axis, and on a time axis spanning fewer than 2 full seasonal cycles the scans stay silent and only the season-matched contrasts may fire. `report.verify` marks these statements `not_checkable`: their locations come from calibrated scans, not recountable counts; inspect the statement definition. In a default run, the breaks, ordered-partition, ordered-axis, and step-discontinuity statements in this category are produced only along the frame's time axis or an axis declared with `hints.ordered_axis`; along other numeric axes those detectors run when named explicitly, and coverage records the skip otherwise |
+| `changes` | Type `residual_shift`; reference model and compared groups. Types `level_shift`, `trend_change`, `variance_change`; breakpoint in the statement definition. Type `transient_excursion`; event start, end and peak in the statement definition | Dated residual shifts; level, trend, and variance breaks in a series itself along a date, datetime, or integer-year axis from the breaks detector; short excursions from a local baseline (seasonal or rolling-median) from the same detector, kept only when the series flags few lone points or the event's flagged points cluster beyond the series' scattered background (a Bonferroni-corrected binomial tail), so a heavy-tailed column's ordinary tail is not reported as events; type `step_discontinuity` with form `step` for a cross-sectional level jump of a `measure` column across a threshold in another numeric column, from the discontinuities detector, or at the deep budget across a line in two columns; type `predictor_drift` with form `drift` for drift of a target's predictors along a declared time axis, from the drift detector; type `joint_distribution_change` for a change in the joint distribution of the measure columns along the time axis, from the on-request `distribution_change` detector — binary segmentation whose gain at a candidate split is the log-likelihood ratio of a random forest trained to distinguish the rows before the split from the rows after it (Londschien, Bühlmann & Kovács's classifier-based changepoint detection), one finding per split kept when the permutation p-value of its segment's maximum gain (199 permutations, fixed seed) is at most 0.01, with the breakpoint in the statement definition and the split's gain, p-value, segment boundaries, and the full segmentation in the evidence; the statement needs no change in any single measure's level, trend, or variance — a covariance change at constant marginals is the case it exists for — and its gain and p-value are model outputs, not recounted by `report.verify`, which marks the statement `not_checkable` like the breaks statements; the pass reads complete rows in axis order (at most 10,000, or 20,000 at the deep budget, past which a stride sample in axis order is segmented and coverage states it), segments at most 32 measures jointly, splits no segment shorter than 30 rows, evaluates at most 512 segments, and states at most 10 splits — the largest by classifier gain, with the total number of significant splits in the coverage entry and in each finding's evidence; type `ordered_partition` with form `recursive_partition` for a model-based recursive partition of a numeric response along a date, datetime, or integer-year axis — per-node level + linear-trend fits; splits in the statement definition with their F statistics and gain shares, each split either a break date on the axis or a bipartition of a categorical dimension's levels ordered by their within-level fitted level; leaves in the evidence with period, dimension conditions on the path from the root, row count, level at period start and slope per year — from the ordered_partitions detector; type `series_structure` from the `series` detector, describing a whole series along the axis (along an integer period column declared with `hints.time`, such as month 1..72, only `trend`, `cycle` and `persistence` are stated, with the slope per step in `slope_per_step` and the period counted in steps), with `kind` in the evidence: `trend` (stated only when the slope also clears an autocorrelation-deflated t-test at p < 0.001, with `slope_p_value`, `residual_autocorrelation` and `effective_points` in the evidence), `cycle`, `persistence`, `new_level`, `ended_level`, `share_shift`, and — on an entity × time grain — `entity_trend` and `entity_break`, the trend and level-break checks run per entity on the examined measures — ranked by entity × tick observations, the principal measure (the most observations) first, then the rest by count, at most 8 per entity column — and on each entity column the frame model supplies (the grain's entity column first, then identifier- and dimension-role candidates), naming the entities that carry each pattern with `entity_column`, `direction`, `entities_with_pattern` and `entities_tested` in the evidence; when a measure's per-entity evidence on the first entity column is mixed, its aggregate `trend` statement says so (no entity carries it, or a minority does, with the counts in its evidence); type `one_way_flag` with form `absorbing_state` from the `series` detector's panel scan, for a boolean or 0/1 flag on an entity × time grain (the frame model's grain factor, or an identifier- or dimension-role column, crossed with the time axis) that switches off-to-on within entities and never on-to-off: the claim names the flag and the entity column, counts the entities showing an onset, and states that no on-to-off transition occurs; where a measure is associated with the flag — zero or missing on every pre-onset row for at least 80% of the onset entities that have pre-onset rows, and positive at or after onset for at least half of the onset entities — the claim also states the lag in axis periods from onset to first positive activity, as a median and middle half, with the count of entities that never turn positive; types `entry_block` and `exit_block` with forms `entry_block` and `exit_block` from the same panel scan, for a block of entities first (or last) appearing in one axis period — at least 5 entities, at least four times the median per-period count for that direction (the first period excluded for entries, since every founding entity first appears there; the last period excluded for exits, since entities present there are still under observation), and at least 2% of all entities: the claim names the period, the count, and its share of all entities, and the evidence carries the per-period entry and exit counts for the whole axis; type `first_activity` with form `first_activity` from the same scan, where a measure exists (a two-valued numeric column other than the 0/1 flag pair is a measure for this scan, under the frame model's stated rule in `report-schema.md`, "The frame model"): each entity's first active period on the principal measure (the measure with the most entities ever active; active means non-zero for a numeric measure, true for a boolean, present otherwise) against its first observed period, reported when at least 3 entities start late and late starters are at least 10% of the entities that ever become active, with the lag as a median and middle half, the counts starting on entry and never becoming active, and every entity's first, last, and first-activity periods in the evidence; or cluster differences from the on-request `row_clusters` pass; types `slope_break`, `regime_contrast`, and `spike_contrast` from the `ordered_axis` detector, which scans numeric responses along an ordered axis — a declared `hints.ordered_axis` column, a date or datetime column, an integer-year column, a strictly increasing integer sequence, a categorical column with a declared `hints.level_order` level order, in that precedence — with the breaks scans widened to sequence axes: `slope_break` for a located change in the slope of the response's regression on another numeric column (or on the axis itself), from a single-break segmented fit whose breakpoint range holds every split within 3.84 residual variances of the best and whose two segment slope intervals do not overlap; `regime_contrast` for a fixed-window contrast — the mean over a pre-registered window against the mean over the window before it, the windows anchored at scan-proposed break locations or calendar boundaries and never searched — stated as an episode with its end when the series reverts; `spike_contrast` for a short window (at most 6 axis points) whose mean jumps against a season-matched baseline (the same window one seasonal period earlier) and reverts afterwards — without reversion the event is a level shift and the level scan owns it. The same detector also states `level_shift` and `trend_change` findings on axes the breaks pass does not scan (supported numeric axes and single categorical levels), with the same statement forms; a per-slice statement names its `slice_column` and `slice_value` in the evidence and is stated only when the pooled series does not show the same event at the same location. All of the battery's statistics are calibrated against shuffled-axis nulls and adjusted together (Benjamini–Hochberg over the evaluated family, whose size is in each finding's evidence), firings at nearby locations are merged into one statement per event with the merged statistics named in the `corroboration` evidence entry, at most 3 events are stated per response and axis, and on a time axis spanning fewer than 2 full seasonal cycles the scans stay silent and only the season-matched contrasts may fire. `report.verify` marks these statements `not_checkable`: their locations come from calibrated scans, not recountable counts; inspect the statement definition. In a default run, the breaks, ordered-partition, ordered-axis, and step-discontinuity statements in this category are produced only along the frame's time axis or an axis declared with `hints.ordered_axis`; along other numeric axes those detectors run when named explicitly, and coverage records the skip otherwise |
 
 The mathematical form is separate from dependency type. The form
 values are a registered vocabulary: the report crate lists every
@@ -191,8 +191,10 @@ upgrades a statement to an exact constraint.
 | `entity_total_tail` | `outlier_entity` | The entity's total of the measure sits in the tail of the entity totals. |
 | `nominal_pair` | `statistical` | The association of two categorical columns. |
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
+| `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
 | `reversal` | `conditioned_association` | The pooled association reverses direction within every usable level of the stratifier. |
 | `vanishing` | `conditioned_association` | The pooled association is absent within the stratifier's levels. |
+| `within_entity` | `conditioned_association` | The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels. |
 <!-- /generated:forms -->
 
 When the pivot pass verifies a long-format frame, the relationships
@@ -802,6 +804,42 @@ pair-complete row count, its effect sizes, its raw and adjusted
 p-values, and its tier. Pairs involving frame-role scaffolding
 columns are in the table but, as before, earn no finding.
 
+A correlation describes the middle of a pair's joint distribution
+and says little about its tails. Two columns with a correlation of
+0.3 can land in their top 1% on the same row five times as often as
+normal (Gaussian) dependence at that correlation implies. The
+`joint_tails` check, run with the numeric screen, compares those
+corners directly. It turns each column into normal scores (ranks
+mapped through the normal quantile function, so the columns' own
+distributions do not matter), takes their correlation as the
+Gaussian dependence that matches the pair, and counts the rows in
+each corner (both high, both low, one high with the other low) at
+the 5% and 1% tail levels. The count a Gaussian copula at that
+correlation implies for each corner is computed exactly from the
+bivariate normal. A corner is stated when it holds at least ten
+rows, at least twice the implied count, and the Poisson probability
+of at least that many rows under the implied count is at most
+1e-5. Rows that come in long runs of the tail (two persistent
+series in the same excursion) make that count vary more than a
+Poisson count, so both counts are first divided by
+1 + 2 Σ r_a(k)·r_b(k), the variance inflation from the tail
+indicators' autocorrelations in row order; rows in no particular
+order have none. Both columns need at least 200 distinct values,
+and each tail must hold within 20% of its nominal share of rows: on
+a column with few values the tails are a handful of tied values,
+and the Gaussian benchmark, which assumes continuous columns, does
+not apply. The pairs are the target against every other
+numeric column, or every numeric pair on a frame with at most 12
+numeric columns and the pairs that association statements name
+otherwise; pairs whose normal-score correlation passes 0.9 are left
+out. The statement (type `statistical`, form `joint_extremes`)
+gives the corner that matches the correlation's sign at its most
+extreme stated level: the rows in it, how often one column is in
+its tail when the other is, and what Gaussian dependence implies.
+It then names the other stated corners. Each corner's counts, the
+implied count, the ratio, the inflation and the probability are in
+the evidence under `corners`.
+
 Strong statements are unconditional, so they carry a Simpson
 reversal check. For a strong pair with a signed effect, the
 screen asks whether the pooled direction reverses inside every
@@ -879,6 +917,34 @@ not recountable by `report.verify`: their statistics are
 stratified recomputations over the screen's row universe, and
 no checker is registered for them, so they read as
 not checkable.
+
+The Simpson check stratifies by a categorical column with at most
+8 levels, and needs every level to reverse. Panel data, where each
+row is one entity in one period (a store in a week), has a
+different stratifier: the entity, with dozens or thousands of
+levels and a few dozen rows each. With a designated target, the
+`numeric_dependence` screen also checks each column of the
+two-column keys the keys pass found, when the column has at least
+3 levels and 3 rows per level on average. For each numeric
+predictor whose pooled Spearman correlation with the target is at
+least 0.3 in magnitude, the within-entity correlation is the
+correlation of the ranks after each level's mean rank is
+subtracted from both columns, the fixed-effects form of the same
+statistic, with Fisher's z on `n - k - 2` degrees of freedom for
+`n` rows in `k` levels. A finding (type `conditioned_association`,
+form `within_entity`) is stated in two cases. The outcome
+`reversal`: the within correlation has the opposite sign, is at
+least 0.1 in magnitude, and clears a Bonferroni bar over every
+predictor-by-column test at a family alpha of 0.01. The outcome
+`between`: the upper end of the within correlation's 99%
+interval, in the pooled direction, is below half the pooled
+correlation, so at least half of the pooled association lies
+between levels. At most 5 are kept. The evidence carries
+`entity_column`, `pooled_rho`, `within_r` with its interval and
+z, `bar`, `rows`, `levels` and `outcome`, and the dependence
+screen's coverage entry states the predictors and key columns
+examined. The within correlation is descriptive: columns other
+than the pair that vary within the entity are not held fixed.
 
 ### Group contrast
 
@@ -1163,6 +1229,19 @@ and why: on an undeclared run a null would fire on any flat
 grouping, including groupings whose flatness carries no
 information for a reader who declared nothing.
 
+### Level shifts against a trend
+
+The level scans of the `ordered_axis` detector take the best split
+of a series into two means. On any series that rises or falls along
+the axis that split has a large t, so a trend or a change of slope
+would read as a step. A `level_shift` is stated only when the step
+also stands out from the trend: fitted together with a line along
+the axis (or two joined lines bending at the located slope break,
+when the slope scan fires), its t is at least 8, or two flat levels
+fit the series better than that continuous trend does. A slope
+change such as 0.8 per unit below 50 and 0.3 above is then stated as
+a `slope_break` only.
+
 ### Distribution slices
 
 `profile(df, detectors=["distribution_slices"])` searches for numeric
@@ -1235,6 +1314,30 @@ targets with at most 25 observed discovery levels apiece. It can state
 up to 20 findings. A work cap and cooperative deadline bound the scan.
 Coverage gives the sample size, rules and rule × target comparisons
 examined, held-out proposals and caps reached.
+
+### Outcomes recorded on selected rows
+
+The outcome account states the designated outcome's shares, or its
+centre and spread, over the rows where it is recorded. When the
+missing-values statement on the outcome names a column that decides
+which rows are recorded (disease status checked for every
+test-positive and one test-negative in ten), the account says so: it
+names the column and the share of rows recorded on each side of the
+pattern. When the statement's own pattern is a column that marks the
+gaps exactly (a `verified` flag), the secondary pattern found without
+that column is used, and a gap that opens along the time axis is
+left to the incomplete follow-up statement. The two recorded shares
+must differ by at least 20 points.
+
+The account then gives the shares, or the mean, after each recorded
+row is weighted by the inverse of its side's recorded share, on the
+assumption that being recorded depends on that column alone. On the
+screening example the recorded rows put disease at 32.8% and the
+weighted share is 10.2%, against 10% in the generated data. The
+evidence carries `selected_observation` with the column, the
+condition, the recorded share on each side and the weighted figures.
+Contrast statements compare against the rows where the outcome is
+recorded, and say so, rather than against all rows.
 
 ### Trajectory slices
 
@@ -1382,6 +1485,32 @@ the split. The slice definition is carried as structured
 predicates in the statement definition, so the slice itself can
 be recounted on any row set directly.
 
+### Columns that drift along an ordered axis
+
+The predictability screen and the pairwise association passes treat
+rows as exchangeable. When the rows are ordered along a declared
+axis (the `ordered_axis` hint, or the `time` hint) and two columns
+both drift along it, a random holdout keeps neighbouring rows on
+both sides of the split, so two independent random walks predict
+each other with a holdout R² near 0.85 and correlate at r = 0.9.
+
+After the other passes, each statement relating two numeric columns
+other than the axis is checked on the rows sorted along the axis.
+The two columns share only a drift when both have lag-1
+autocorrelation of at least 0.9 and the upper end of the 95%
+interval for the correlation of their changes between neighbouring
+rows is below 0.3. A numeric predictability statement whose
+drivers all share only a drift with the target is rewritten to say
+so ("y and x both drift along month ..., so the holdout R² = 0.85
+for predicting y from x reflects the shared drift rather than a
+dependence of y on x"). An association or dependence statement on
+such a pair keeps its wording and gains the same clause. Both have
+their interest lowered to at most 0.45 and record the measurements
+under `shared_drift` in the evidence metrics. The axis itself as a
+driver is a trend and is left alone. Rows with a repeated axis
+value, as in a panel, are not checked, since a change from one row
+to the next would mix entities. The holdout itself is not changed.
+
 ### Model failure slices
 
 A model failure (`dependencies` category, type `model_failure`)
@@ -1481,6 +1610,19 @@ precision. Rule descriptions use the common evaluator's counts.
 The common partition is diagnostic: discovery may already have seen those rows,
 and evaluation participates in selection. It is not an independent confirmation
 sample and has no multiple-testing guarantee.
+
+The covering rules search a categorical target whose majority class
+holds 90% of rows or more only when the target model's error is at
+most 0.35 of the minority share, as for a flag set by a rule on other
+columns. On such a target only the minority classes are explained and
+a rule needs precision 0.95. Its conditions on a numeric column may
+be a threshold on the encoding's edges ("pre1 <= 33") as well as a
+bin, and once a rule is grown each numeric condition is widened to
+the threshold on the same column that covers the most positives at no
+loss of precision. In the diagnostic partition every rule needs at
+least 20 joint rows and 30 antecedent rows, except such a rare-class
+rule that holds on at least 95% of its matching rows, which needs
+only the 20 joint rows.
 
 Selection defaults to at most 100 findings, 20 conditional rules, two rules per
 outcome, and three predictive findings per target. Six per-detector caps bound
@@ -1632,12 +1774,37 @@ presents with the relations, not with the column-structure statements.
 The digest states the grouped count in its header and appends the
 grouped ids to the lead's rolled line.
 
+### What an exact linear identity implies
+
+An exact multi-term identity among three or more columns, with no
+violating row, now says what it means for reading those columns, with
+the kind under `consequence` in the evidence:
+
+- `composition`: a linear combination in which the target and every
+  term have the same coefficient and a constant remains, such as four
+  shares adding up to 1. None can rise without the others falling, so
+  negative associations among them are partly forced, and a model
+  cannot use all of them at once.
+- `total_of_parts`: a sum form in which the target is the plain total
+  of its terms. A model that uses the total beside all its parts
+  cannot tell their effects apart.
+- `linear_tie`: any other exact sum, difference or linear
+  combination, such as cohort = period - age. A model that uses all
+  of the columns cannot tell their separate linear effects apart;
+  only combinations are estimable, and dividing an effect among them
+  needs a constraint from outside the data.
+
+Products, ratios, near identities and identities with violating rows
+carry no such sentence.
+
 ## Declared expectations
 
 Callers can declare structure the profiler cannot infer, through the
 `hints` argument (Rust: `ProfileConfig.hints`):
 
-- `time`: the time/ordering axis column;
+- `time`: the time/ordering axis column; an integer period column
+  (month 1..72) is accepted, and the series pass then counts in
+  steps of it;
 - `ordered_axis`: an ordering column that is not a date or datetime
   (a dose, an age, a sequence number); the along-axis passes scan
   it as they scan the time axis;
@@ -1864,6 +2031,28 @@ The default set has 31 of the 49 registered detectors; the other 18 run only whe
 | `entity_fingerprints` | `associations`, `anomalies`, `concentration`, `changes` | `on_request` | `always` | — | Entity groups, continuums, misfits, specialists, and drift by dimension or pair, using row counts or declared weights |
 <!-- /generated:detectors -->
 
+### Repeated rows that are pattern counts
+
+Exact duplicate rows are stated as a `duplicate_rows` statement
+unless the compared columns allow too few distinct rows for repeats
+to mean anything. Besides the case where at least 90% of a support
+no larger than the table is realised, the repeats are now also
+forced when the support is a tenth of the row count or less, so that
+each possible row would appear ten times over: capture histories
+over three lists with a size class have 16 possible rows, and 5,550
+rows of them repeat whatever the data. Such a table is stated as the
+`support_saturation` cardinality statement, out of the list of
+problems.
+
+When the support is at most 64 and some combinations never occur,
+the statement names them, with `absent_combinations` in the
+evidence. When they are one set of values on some columns under
+every value of the rest, it says so once: capture data has no row
+where every list is 0, whatever the size class. Associations among
+the compared columns are then measured on rows selected by that
+absence (a capture on one list makes a capture on another look less
+likely), and the statement says so.
+
 ### Entity fingerprints
 
 Name `entity_fingerprints` in `detectors` to compare entity mixes on
@@ -1965,7 +2154,13 @@ candidate is reported only when its local level gap is
 scale-invariant (the gap between the nearest 60
 evaluation points per side vs the nearest 15 stays near 1, with the
 small-scale gap significant); a steep smooth transition, whose gap
-grows with scale, is not reported as a jump. Because the screen runs
+grows with scale, is not reported as a jump. The exception is the
+pair the caller asked about: with a designated target and a declared
+`ordered_axis`, a candidate of the target along that axis that clears
+the reporting bars below but not this typing test is reported as a
+candidate jump, `ambiguous: true` in the evidence, with the claim
+stating the typing numbers and that a smooth curve may fit as well;
+the coverage entry counts these. Because the screen runs
 for every numeric target, reporting applies stricter bars than
 flagging: |z| >= 4 on the evaluation half and a held-out gain of at
 least 0.5% of the target's evaluation-half variance. Diagonal

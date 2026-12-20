@@ -148,20 +148,58 @@ fn run_row_duplicates(state: &mut RunState<'_>, table: &TypedTable, prep: &Prepa
                     f64::MAX
                 }),
             );
+            // Repeats are forced when the possible rows are nearly all
+            // realised, or when there are so few possible rows that
+            // each would appear ten times over (pattern counts, such
+            // as capture histories over three lists; issue #531).
+            let realised = distinct_rows as f64 >= 0.9 * support;
             let saturated = table.n >= 100
                 && comparable.len() >= 2
                 && support <= table.n as f64
-                && distinct_rows as f64 >= 0.9 * support;
+                && (realised || 10.0 * support <= table.n as f64);
             let comp_names: Vec<String> =
                 comparable.iter().map(|&c| table.names[c].clone()).collect();
+            let (absent, values) = if saturated && !realised {
+                absent_combinations(table, &comparable, support)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            if !absent.is_empty() {
+                let listed: Vec<BTreeMap<String, String>> = absent
+                    .iter()
+                    .map(|a| {
+                        comparable
+                            .iter()
+                            .zip(a)
+                            .map(|(&c, v)| (table.names[c].clone(), v.clone()))
+                            .collect()
+                    })
+                    .collect();
+                ev.insert("absent_combinations".to_string(), json!(listed));
+            }
             if saturated {
-                state.findings.push(Finding::new(
-                    Pattern::ValueConcentration,
-                    BTreeMap::from([("columns".into(), json!(comp_names))]),
+                let claim = if realised {
                     format!(
                         "the compared columns form only {} distinct rows in {} rows: their {} possible combinations are nearly all realised, so repeated rows are expected from the small support",
                         distinct_rows, table.n, support as u64
-                    ),
+                    )
+                } else {
+                    let mut c = format!(
+                        "the compared columns form only {} distinct rows in {} rows, out of {} possible combinations, so each row is one of a few patterns and repeated rows are expected",
+                        distinct_rows, table.n, support as u64
+                    );
+                    if !absent.is_empty() {
+                        c.push_str(&format!(
+                            "; {}, so associations among these columns are measured on rows selected by that absence",
+                            describe_absent(table, &comparable, &absent, &values),
+                        ));
+                    }
+                    c
+                };
+                state.findings.push(Finding::new(
+                    Pattern::ValueConcentration,
+                    BTreeMap::from([("columns".into(), json!(comp_names))]),
+                    claim,
                     EvidenceBasis::Measured,
                     0.50,
                     ev,
@@ -199,6 +237,133 @@ fn run_row_duplicates(state: &mut RunState<'_>, table: &TypedTable, prep: &Prepa
             );
         }
     }
+}
+
+/// Absent combinations are listed only for a support this small.
+const MAX_LISTED_SUPPORT: f64 = 64.0;
+/// At most this many absent combinations are spelled out in a claim.
+const MAX_ABSENT_SHOWN: usize = 4;
+
+/// The combinations of the compared columns' values that no row
+/// takes, when the support is small enough to list (empty
+/// otherwise), and each column's values: the ones its rows take, a
+/// missing value counting as "null".
+fn absent_combinations(
+    table: &TypedTable,
+    comparable: &[usize],
+    support: f64,
+) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
+    if support > MAX_LISTED_SUPPORT {
+        return (Vec::new(), Vec::new());
+    }
+    let cell = |c: usize, r: usize| {
+        if table.cols[c].is_null_at(r) {
+            "null".to_string()
+        } else {
+            table.cols[c].render_cell(r)
+        }
+    };
+    let mut values: Vec<BTreeSet<String>> = vec![BTreeSet::new(); comparable.len()];
+    let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
+    for r in 0..table.n {
+        let row: Vec<String> = comparable.iter().map(|&c| cell(c, r)).collect();
+        for (set, v) in values.iter_mut().zip(&row) {
+            set.insert(v.clone());
+        }
+        seen.insert(row);
+    }
+    let lists: Vec<Vec<String>> = values
+        .into_iter()
+        .map(|s| s.into_iter().collect())
+        .collect();
+    let mut out = Vec::new();
+    let mut idx = vec![0usize; lists.len()];
+    loop {
+        let combo: Vec<String> = idx.iter().zip(&lists).map(|(&i, l)| l[i].clone()).collect();
+        if !seen.contains(&combo) {
+            out.push(combo);
+        }
+        // Advance the odometer over the value lists.
+        let mut pos = lists.len();
+        loop {
+            if pos == 0 {
+                return (out, lists);
+            }
+            pos -= 1;
+            idx[pos] += 1;
+            if idx[pos] < lists[pos].len() {
+                break;
+            }
+            idx[pos] = 0;
+        }
+    }
+}
+
+/// The absent combinations in words. When they are one set of
+/// values on some columns under every value of the rest (a capture
+/// history of all zeros, whatever the size class), that is said once;
+/// otherwise each is listed, at most [`MAX_ABSENT_SHOWN`].
+fn describe_absent(
+    table: &TypedTable,
+    comparable: &[usize],
+    absent: &[Vec<String>],
+    values: &[Vec<String>],
+) -> String {
+    let k = comparable.len();
+    let fixed: Vec<usize> = (0..k)
+        .filter(|&j| absent.iter().all(|a| a[j] == absent[0][j]))
+        .collect();
+    let free: Vec<usize> = (0..k).filter(|j| !fixed.contains(j)).collect();
+    let free_product: usize = free.iter().map(|&j| values[j].len()).product();
+    let assign = |j: usize, v: &str| format!("{} = {v}", table.names[comparable[j]]);
+    if !fixed.is_empty() && absent.len() == free_product && (fixed.len() >= 2 || free.is_empty()) {
+        let parts: Vec<String> = fixed.iter().map(|&j| assign(j, &absent[0][j])).collect();
+        let joined = match parts.len() {
+            1 => parts[0].clone(),
+            _ => format!(
+                "{} and {}",
+                parts[..parts.len() - 1].join(", "),
+                parts[parts.len() - 1]
+            ),
+        };
+        let whatever = if free.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (whatever {})",
+                free.iter()
+                    .map(|&j| table.names[comparable[j]].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            )
+        };
+        return format!("no row has {joined} together{whatever}");
+    }
+    let shown: Vec<String> = absent
+        .iter()
+        .take(MAX_ABSENT_SHOWN)
+        .map(|a| {
+            (0..k)
+                .map(|j| assign(j, &a[j]))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .collect();
+    format!(
+        "{} never {}: {}{}",
+        if absent.len() == 1 {
+            "one combination".to_string()
+        } else {
+            format!("{} combinations", absent.len())
+        },
+        if absent.len() == 1 { "occurs" } else { "occur" },
+        shown.join("; "),
+        if absent.len() > shown.len() {
+            format!("; and {} more", absent.len() - shown.len())
+        } else {
+            String::new()
+        }
+    )
 }
 
 fn run_keys_and_fds(
