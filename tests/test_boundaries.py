@@ -8,6 +8,7 @@ scores reaching their bounds, count columns, constant columns,
 and ordinary zero inflation must stay quiet.
 """
 
+import math
 import random
 
 import polars as pl
@@ -234,6 +235,51 @@ def test_planted_caps_are_recalled_across_positions_shares_and_seeds():
                 )
                 found += 1
     assert found == cases, f"recall {found}/{cases}"
+
+
+def _bunching(column) -> list:
+    return [
+        f
+        for f in column
+        if f.get("type") == "boundary_mass"
+        and f["evidence"][0]["metrics"].get("boundary") == "bunching"
+    ]
+
+
+def _incomes(shift_share: float, seed: int = 7, n: int = 20000) -> list[int]:
+    # Issue #507: lognormal incomes around 45,000; a notch at 50,000
+    # moves a share of the people in 50,000-58,000 to just below it.
+    rng = random.Random(seed)
+    out = []
+    for _ in range(n):
+        v = rng.lognormvariate(math.log(45000), 0.5)
+        if 50000 <= v <= 58000 and rng.random() < shift_share:
+            v = rng.uniform(48500, 49950)
+        out.append(round(v))
+    return out
+
+
+def test_bunching_below_a_notch_is_stated():
+    report = onceover.profile(pl.DataFrame({"reported_income": _incomes(0.6)}))
+    (hit,) = _bunching(report.findings)
+    m = _payload(hit)
+    assert m["threshold"] == 50000
+    # About 1,340 people moved: the excess and missing masses land near it.
+    assert 900 < m["excess"] < 1800 and 900 < m["missing"] < 2000
+    assert "bunches just below 50000" in hit["claim"]
+
+
+def test_smooth_and_heaped_densities_have_no_bunching():
+    rng = random.Random(3)
+    columns = {
+        "lognormal": [rng.lognormvariate(10.7, 0.5) for _ in range(20000)],
+        "rounded_income": [round(rng.lognormvariate(10.7, 0.5) / 1000) * 1000 for _ in range(20000)],
+        "mixture": [rng.gauss(30, 5) if rng.random() < 0.5 else rng.gauss(60, 8) for _ in range(20000)],
+        "no_shift": _incomes(0.0),
+    }
+    for name, vals in columns.items():
+        report = onceover.profile(pl.DataFrame({name: vals}))
+        assert _bunching(report.findings) == [], name
 
 
 def _capped_discount(seed: int = 42, n: int = 6000) -> list[float]:

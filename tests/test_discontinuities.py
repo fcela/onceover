@@ -320,3 +320,63 @@ def test_target_scan_skips_targets_that_are_not_varying_measures(target_values):
     df = pl.DataFrame({"x": x, "w": [rng.random() for _ in range(n)], "y": target_values(n, rng)})
     entry = onceover.profile(df, target="y").coverage["discontinuities"]
     assert entry["status"] == "skipped"
+
+
+def _declared_axis_frame(jump: bool, seed: int = 42, n: int = 6000) -> pl.DataFrame:
+    # Issue #488: a quadratic background in score, a treatment that
+    # switches on at score 50, and (with jump=True) a +4 urban / +1
+    # rural jump there, residual sd 3.
+    rng = random.Random(seed)
+    rows = []
+    for _ in range(n):
+        score = rng.uniform(20, 80)
+        urban = rng.random() < 0.6
+        conf = rng.gauss(0, 1)
+        treated = int(score >= 50)
+        y = 20 + 0.3 * (score - 50) - 0.004 * (score - 50) ** 2 + 2 * conf
+        if jump:
+            y += treated * (4.0 if urban else 1.0)
+        y += rng.gauss(0, 3)
+        rows.append((y, score, treated, "urban" if urban else "rural", conf))
+    return pl.DataFrame(
+        rows, schema=["outcome", "score", "treated", "segment", "confounder"], orient="row"
+    )
+
+
+def test_declared_target_and_axis_keep_an_ambiguous_jump():
+    report = onceover.profile(
+        _declared_axis_frame(jump=True), target="outcome", hints={"ordered_axis": "score"}
+    )
+    hits = [f for f in _steps(report) if f["subject"].get("target") == "outcome"]
+    assert len(hits) == 1
+    m = hits[0]["evidence"][0]["metrics"]
+    assert m["axes"] == ["score"]
+    assert 48.0 < m["threshold"] < 52.0
+    assert 2.0 < m["jump"] < 3.6 and m["z"] > 4.0
+    # The typing test cannot separate it from a steep smooth curve, so
+    # the finding says so instead of being dropped.
+    assert m["ambiguous"] is True
+    assert "steep smooth transition" in hits[0]["claim"]
+    assert "ambiguous" in report.coverage["discontinuities"]["detail"]
+    assert "jumps by" in report.to_digest(4000)
+
+
+def test_declared_axis_without_a_jump_stays_quiet():
+    report = onceover.profile(
+        _declared_axis_frame(jump=False), target="outcome", hints={"ordered_axis": "score"}
+    )
+    assert [f for f in _steps(report) if f["subject"].get("target") == "outcome"] == []
+
+
+def test_undeclared_pairs_still_drop_untyped_candidates():
+    # The same steep logistic the typing test rejects stays unreported
+    # when the caller declared no target.
+    rng = random.Random(5)
+    rows = []
+    for _ in range(6000):
+        x = rng.uniform(20, 80)
+        y = 20 + 0.3 * (x - 50) + 4 / (1 + math.exp(-(x - 50) / 1.5)) + rng.gauss(0, 3)
+        rows.append((y, x))
+    df = pl.DataFrame(rows, schema=["y", "x"], orient="row")
+    report = onceover.profile(df, hints={"ordered_axis": "x"})
+    assert all(not f["evidence"][0]["metrics"].get("ambiguous") for f in _steps(report))
