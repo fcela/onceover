@@ -349,6 +349,7 @@ struct Fact<'a> {
 }
 
 fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
+    let designated = designated_target(findings);
     let mut weak: Vec<(&'a Value, Vec<String>)> = Vec::new();
     let mut by_key: BTreeMap<Vec<String>, usize> = BTreeMap::new();
     let mut facts: Vec<Fact<'a>> = Vec::new();
@@ -357,6 +358,24 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
         let cols = digest_columns(f);
         if is_weak_association(f) {
             weak.push((f, cols));
+            continue;
+        }
+        // Extremes that coincide more often than the correlation implies
+        // (issue #538) are their own fact. Keyed on the two columns
+        // alone they fold into any other statement on the pair, such as
+        // a model that errs more in one column's tail, which is a
+        // symptom of the same dependence and says less about it.
+        if f.get("specification").and_then(|s| str_field(s, "form")) == Some("joint_extremes") {
+            let mut key = cols.clone();
+            key.sort();
+            key.push("form:joint_extremes".to_string());
+            if let std::collections::btree_map::Entry::Vacant(e) = by_key.entry(key) {
+                e.insert(facts.len());
+                facts.push(Fact {
+                    columns: cols.into_iter().collect(),
+                    rep: f,
+                });
+            }
             continue;
         }
         let mut key: Vec<String> = if cols.is_empty() {
@@ -389,6 +408,27 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
         } else if row_duplicates {
             key.insert(0, "scope:rows".to_string());
         }
+        // A missing-values statement on the designated target that
+        // names a pattern (missing on 31% of the control arm against
+        // 15% of the treated) relates the gap to another column.
+        // Keyed on the target alone it folds into the outcome account,
+        // which states only the missing count, and the pattern is lost
+        // (issue #506).
+        if str_field(f, "type") == Some("missing_values")
+            && designated.is_some_and(|t| cols.len() == 1 && cols[0] == t)
+        {
+            let metrics = f
+                .get("evidence")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|e| e.get("metrics"));
+            if metrics
+                .and_then(|m| str_field(m, "pattern"))
+                .is_some_and(|p| p != "co_missing")
+            {
+                key.insert(0, "missing:pattern".to_string());
+            }
+        }
         if str_field(f, "type") == Some("outcome_contrast") {
             if let Some(first_ev) = f
                 .get("evidence")
@@ -404,6 +444,17 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
                     }
                 }
             }
+        }
+        // A jump in the designated target along an axis answers the
+        // question the target was declared for. Keyed on its columns
+        // it folds into an order constraint between the same columns
+        // (outcome <= score holds on every row and says nothing about
+        // the jump), and the exact form wins the line (issue #488).
+        if str_field(f, "type") == Some("step_discontinuity")
+            && designated.is_some()
+            && f.get("subject").and_then(|s| str_field(s, "target")) == designated
+        {
+            key.insert(0, "jump:target".to_string());
         }
         if let Some(&slot) = by_key.get(&key) {
             let cur = facts[slot].rep;
