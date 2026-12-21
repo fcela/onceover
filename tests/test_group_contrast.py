@@ -11,6 +11,9 @@ difference >= 0.10, each at least 3 times its standard error, with
 at least 10 rows and 10 known values on each side.
 """
 
+import json
+import random
+
 import polars as pl
 
 import onceover
@@ -166,6 +169,61 @@ def test_group_column_itself_is_never_contrasted():
         assert f["evidence"][0]["metrics"]["column"] != "region"
 
 
+def _arms_by_region(effect_region: int | None, seed: int = 11) -> pl.DataFrame:
+    """40 regions of 150 to 300 rows, half treated at random. The
+    outcome is 50 plus noise (sd 10); treatment adds 8 in
+    `effect_region` only, so the pooled effect is about 0.2."""
+    rng = random.Random(seed)
+    region, treated, outcome = [], [], []
+    for reg in range(40):
+        for _ in range(rng.randint(150, 300)):
+            t = rng.randint(0, 1)
+            lift = 8.0 if reg == effect_region and t else 0.0
+            region.append(reg)
+            treated.append(t)
+            outcome.append(round(50.0 + lift + rng.gauss(0.0, 10.0), 2))
+    return pl.DataFrame({"region": region, "treated": treated, "outcome": outcome})
+
+
+def _interactions(report) -> list[dict]:
+    return [
+        f
+        for f in _contrast(report)
+        if f["evidence"][0]["metrics"]["kind"] == "interaction"
+    ]
+
+
+def test_contrast_concentrated_in_one_level_is_reported():
+    # Issue #501: the pooled treated-vs-rest difference is near zero
+    # and clears no bar, but the whole effect sits in one region.
+    report = onceover.profile(
+        _arms_by_region(17),
+        target="outcome",
+        hints={"contrast": {"column": "treated", "value": 1}},
+    )
+    hits = _interactions(report)
+    assert len(hits) == 1, [f["claim"] for f in report.findings]
+    m = hits[0]["evidence"][0]["metrics"]
+    assert m["grouping_column"] == "region"
+    assert m["level"] == "17"
+    assert m["column"] == "outcome"
+    assert m["level_difference"] > 3.0
+    assert abs(m["other_difference"]) < 1.0
+    assert abs(m["z"]) >= m["bar"]
+    assert m["levels_tested"] == 40
+    assert "varies by region" in report.to_digest(8000)
+
+
+def test_uniform_contrast_reports_no_interaction():
+    for seed in range(5):
+        report = onceover.profile(
+            _arms_by_region(None, seed),
+            target="outcome",
+            hints={"contrast": {"column": "treated", "value": 1}},
+        )
+        assert _interactions(report) == [], [f["claim"] for f in report.findings]
+
+
 def _polarized(seed: int = 7, n: int = 4000) -> pl.DataFrame:
     # Issue #500: a 1-5 satisfaction score whose two extremes double
     # under the program while the mean and median stay put.
@@ -221,3 +279,63 @@ def test_same_distribution_on_both_sides_stays_quiet():
     rows = [(rng.randrange(2), rng.choice([1, 2, 3, 3, 4, 5])) for _ in range(4000)]
     df = pl.DataFrame(rows, schema=["arm", "score"], orient="row")
     assert _contrasts(onceover.profile(df, hints={"contrast": ("arm", 1)})) == []
+
+
+def _issue_strength(seed: int) -> pl.DataFrame:
+    """The reproduction in #501: 40 regions of 60 to 400 rows, half
+    treated at random, +6 in region 17 only."""
+    rng = random.Random(seed)
+    region, treated, outcome = [], [], []
+    for reg in range(40):
+        for _ in range(rng.randint(60, 400)):
+            t = rng.randint(0, 1)
+            region.append(reg)
+            treated.append(t)
+            outcome.append(round(50.0 + (6.0 if reg == 17 and t else 0.0) + rng.gauss(0.0, 10.0), 2))
+    return pl.DataFrame({"region": region, "treated": treated, "outcome": outcome})
+
+
+def test_contrast_at_the_issues_strength_is_reported():
+    report = onceover.profile(
+        _issue_strength(0), target="outcome", hints={"contrast": ["treated", 1]}
+    )
+    (hit,) = _interactions(report)
+    m = hit["evidence"][0]["metrics"]
+    assert m["grouping_column"] == "region" and m["level"] == "17"
+
+
+def test_levels_closer_than_six_decimals_stay_distinct():
+    # Five levels 1e-7 apart: a six-decimal rendering would merge them
+    # into one or two levels and report the rounded label.
+    rng = random.Random(3)
+    rows = []
+    for k in range(5):
+        for _ in range(300):
+            t = rng.randint(0, 1)
+            lift = 8.0 if k == 3 and t else 0.0
+            rows.append((k * 1e-7, t, 50.0 + lift + rng.gauss(0.0, 10.0)))
+    df = pl.DataFrame(rows, schema=["dose", "treated", "outcome"], orient="row")
+    report = onceover.profile(df, target="outcome", hints={"contrast": ["treated", 1]})
+    hits = _interactions(report)
+    levels = {h["evidence"][0]["metrics"]["level"] for h in hits}
+    assert "0.0000003" in levels, levels
+    top = max(hits, key=lambda h: abs(h["evidence"][0]["metrics"]["z"]))
+    m = top["evidence"][0]["metrics"]
+    assert m["level"] == "0.0000003" and m["levels_tested"] == 5
+    assert "the other 4 levels" in top["claim"]
+
+
+def test_a_wide_frame_bounds_the_scan_and_says_so():
+    # 300 continuous columns and 30 grouping columns: 9,000
+    # measure-by-grouping pairs without a target. The scan keeps to its
+    # bound and the coverage entry says how many pairs were left out.
+    rng = random.Random(9)
+    n = 400
+    data = {"treated": [rng.randint(0, 1) for _ in range(n)]}
+    for j in range(30):
+        data[f"g{j:02d}"] = [rng.randint(0, 4) for _ in range(n)]
+    for j in range(300):
+        data[f"m{j:03d}"] = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    report = onceover.profile(pl.DataFrame(data), hints={"contrast": ["treated", 1]})
+    cov = json.dumps(json.loads(report.to_json())["coverage"])
+    assert "256 of 9000 measure-by-grouping pairs scanned" in cov

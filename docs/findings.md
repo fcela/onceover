@@ -973,6 +973,34 @@ is never contrasted, and a run that declares no contrast is
 unchanged: the contrast adds findings only when requested, and
 requesting one does not change any other finding.
 
+A declared contrast can be near zero in the pooled table and
+large inside one level of another column: a treatment that works
+in one region and nowhere else. The pooled comparison averages
+that away, so the contrast also checks whether the group-minus-
+rest difference varies by level (`kind` `interaction` in the
+evidence). The measure is the target when it is numeric, and
+otherwise every numeric column with more than 10 distinct
+values. The grouping columns are the other columns with 3 to 64
+levels, read exactly: a string, or a number's exact value, so two
+numeric levels that differ below six decimals stay two levels, and
+the level is shown in its shortest exact form. At most 256
+measure-by-grouping pairs are scanned, measures in column order;
+when there are more, the coverage entry says how many were left out
+and their levels are not tested. For each level, the difference inside the level is
+compared with the same difference over all the other levels
+together, z on the Welch standard errors of both, and each side
+of both differences needs at least 10 values. The bar is
+Bonferroni over every level tested, at a family alpha of 0.01
+(two-sided normal quantile; 3.66 for 40 levels). At most 3 such
+findings are kept, by |z|. The evidence carries
+`grouping_column`, `level`, `level_difference`,
+`other_difference`, their standard errors, `z`, `bar` and
+`levels_tested`; the level is part of the statement's definition, so
+two levels of one grouping column are two statements. The level's
+estimate is descriptive: it is not
+adjusted for other columns, and the coverage entry states how
+many levels, grouping columns and measures were scanned.
+
 ### Per-level contrasts
 
 A per-level contrast (`associations` category, type

@@ -1096,7 +1096,7 @@ fn run_expectations_and_contrasts(
     if !state.check_deadline("group_contrast") && state.enabled("group_contrast") {
         match state.cfg.hints.as_ref().and_then(|h| h.contrast.as_ref()) {
             Some(spec) => {
-                let out = onceover_mines::group_contrast(table, spec);
+                let out = onceover_mines::group_contrast(table, spec, state.cfg.target.as_deref());
                 match out.skipped {
                     Some(reason) => state.stamp("group_contrast", PassInfo::skipped(reason)),
                     None => {
