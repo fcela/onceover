@@ -1604,12 +1604,24 @@ the slope of one column on another reverses part way (+2 before day
 400, -1 after), the pooled slope is a weak +0.6. With such an axis,
 the ordered-axis pass checks the designated numeric target against
 every other numeric column (without a numeric target, the numeric
-pairs that association and dependence statements name, at most 64
-pairs). It sorts each pair's rows along the axis, fits separate
+pairs that association and dependence statements name). It checks
+at most 64 pairs: those association and dependence statements name
+come first, then the rest by name, and the coverage entry says how
+many candidate pairs were dropped. It sorts each pair's rows along the axis, fits separate
 least-squares lines before and after each split between distinct
 axis values (each side keeps at least 30 rows and a tenth of them,
 at most 20,000 rows by a stride), and keeps the split with the
 largest t for the difference in slopes.
+
+Rows along an ordered axis are usually not independent, and two
+unrelated persistent series (lag-1 autocorrelation about 0.9) give
+slopes whose sampling variance is several times the
+independent-row formula. At the chosen split, the slope variance on
+each side is multiplied by (1 + r_x r_u) / (1 − r_x r_u), where r_x
+is the lag-1 autocorrelation of the other column on that side and
+r_u that of the residuals from that side's line (the product is
+floored at 0 and capped at 0.99), and the t for the slope
+difference is recomputed with these variances.
 
 The split is stated as a `slope_break` statement from the
 `slope_stability` method when that t clears a Bonferroni bar over
@@ -1617,8 +1629,10 @@ every pair and split scanned (family-wise 0.01) and the two slopes
 differ by at least the larger of them, so the relation reverses or
 fades. The claim gives both slopes, the located range of the break
 (splits within 3.84 residual variances of the best) and the pooled
-slope; the evidence carries the slopes, their standard errors, the
-t statistic, the bar and the counts scanned. A level shift in the
+slope; the evidence carries the slopes, their inflated standard
+errors, the t statistic with and without the inflation, the two
+sides' autocorrelations and inflation factors, the bar and the
+counts scanned. A level shift in the
 response alone does not fire, since each side has its own
 intercept. Pooled association and dependence statements on the pair
 gain a clause with the two slopes and `slope_along_axis` in their
