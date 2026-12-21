@@ -15,11 +15,10 @@ onceover.profile(df, target="y", hints={"time": "day", "entity": "id"})
 labels. Without an axis hint, only the target is jump-screened.
 `event`: positive target level. `entity`: repeated unit.
 
-**Meaning.** `gloss` maps columns or levels to meanings.
-`units` gives units; `labels` sets display names.
-`recorded_after` lists columns recorded after the outcome for the
-leakage screen. `purpose` and `questions` describe the task.
-Coverage records accepted and refused declarations.
+**Meaning.** `gloss` maps columns/levels to meanings; `units` gives units;
+`labels` sets display names. `recorded_after` lists post-outcome columns
+for leakage checks. `purpose` and `questions` state the task.
+Coverage logs accepted and refused declarations.
 
 **Structure.** `roles` overrides semantic roles. The `expectations`
 pass checks `order_by`, `no_gaps`, `cadence`, `hierarchies` (finest
