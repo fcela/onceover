@@ -189,7 +189,7 @@ upgrades a statement to an exact constraint.
 | `first_activity` | `first_activity` | Entities first become active on the measure after their first observed period. |
 | `per_period_top_share` | `concentration_over_time` | The share of the measure held by the top entities in each period. |
 | `entity_total_tail` | `outlier_entity` | The entity's total of the measure sits in the tail of the entity totals. |
-| `in_progress_spells` | `statistical` | Two non-negative columns with matching distributions, a uniform share of their sum and a positive rank correlation: the time spent and the time to come in spells sampled while under way. |
+| `in_progress_spells` | `statistical` | Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way. |
 | `nominal_pair` | `statistical` | The association of two categorical columns. |
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
