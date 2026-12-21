@@ -386,7 +386,8 @@ pub fn close_and_sub_period(
 /// kept over its label: the code carries the order of the levels,
 /// which models use and the label does not. Otherwise the label
 /// (string) side is kept, and between two columns of the same kind
-/// the first in table order.
+/// the one whose name sorts first, so the choice does not depend on
+/// column order.
 pub fn recodings(table: &TypedTable, findings: &[Finding]) -> Vec<(usize, usize)> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     for f in findings {
@@ -420,7 +421,13 @@ pub fn recodings(table: &TypedTable, findings: &[Finding]) -> Vec<(usize, usize)
             (true, false) if code(b) => (b, a),
             (false, true) => (b, a),
             (true, false) => (a, b),
-            (true, true) => (a.min(b), a.max(b)),
+            (true, true) => {
+                if (&table.names[a], a) <= (&table.names[b], b) {
+                    (a, b)
+                } else {
+                    (b, a)
+                }
+            }
         };
         let taken = |c: usize| out.iter().any(|(d, k)| *d == c || *k == c);
         if taken(drop) {

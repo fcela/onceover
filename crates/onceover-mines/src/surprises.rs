@@ -1459,9 +1459,13 @@ pub fn profile_surprises(
     excluded: &[usize],
     cfg: &SurpriseConfig,
 ) -> SurpriseOutcome {
-    let numeric: Vec<usize> = (0..table.cols.len())
+    // Targets and conditions are taken in column-name order, so the
+    // budget below and the per-target condition cap do not depend on
+    // where a column sits in the table.
+    let mut numeric: Vec<usize> = (0..table.cols.len())
         .filter(|&i| table.cols[i].is_numeric() && !excluded.contains(&i))
         .collect();
+    numeric.sort_by(|&a, &b| table.names[a].cmp(&table.names[b]).then(a.cmp(&b)));
     // Compact per-row codes are target-independent. Build each
     // column once and share both the codes and the item bitsets
     // derived from them with every scan.
@@ -1474,17 +1478,18 @@ pub fn profile_surprises(
             }
         })
         .collect();
-    let conditions: Vec<(usize, &Coded)> = coded
+    let mut conditions: Vec<(usize, &Coded)> = coded
         .iter()
         .enumerate()
         .filter_map(|(i, c)| c.as_ref().map(|coded| (i, coded)))
         .collect();
+    conditions.sort_by(|a, b| table.names[a.0].cmp(&table.names[b.0]).then(a.0.cmp(&b.0)));
     // Every column gets its whole-column scan. Those statements take the
     // budget first, strongest first, so early columns' subset statements
     // can't use up the report before later columns are reached; subset
     // scans then share what remains. Columns are scanned in parallel and
-    // the budget is applied afterwards in column order, so the report does
-    // not depend on the thread count.
+    // the budget is applied afterwards in column-name order, so the report
+    // does not depend on the thread count.
     // Each target polls the deadline before its scan; a target that
     // starts is scanned whole. Targets run in parallel, so which
     // targets a stop leaves unscanned depends on scheduling; the
