@@ -14,6 +14,12 @@
    "reason": "Issue #310: same displacement as planted.found_full on this dataset; the shape statement is the digest's marginal line at the 4,000-character budget. Record: docs/benchmarks/2026-11-17-pointed-mode.md."
   },
   {
+   "metric": "redundancy.finding_permille_default",
+   "scope": "absenteeism-at-work",
+   "limit": 904,
+   "reason": "Issue #561: a functional dependency with under 0.5% violations is now written 'holds on all but 1 of 740 rows' instead of 'holds on 99.86% of rows (1 violations in 740 rows)', which the digest rounded to 100%. Eleven such lines on this dataset get shorter, so the share of digest characters on finding lines moves 905 -> 904; the target-mode share rises 892 -> 899."
+  },
+  {
    "metric": "redundancy.finding_permille_target",
    "scope": "bank-marketing",
    "limit": 873,
