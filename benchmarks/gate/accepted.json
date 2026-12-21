@@ -446,6 +446,12 @@
    "reason": "Release 0.1.8: calibrated model_failures and outcome statements shift digest finding-char density by 0.8% (870 -> 863), while gate-wide redundancy.finding_permille_target improves 9391 -> 9392."
   },
   {
+   "metric": "invariance.noise",
+   "scope": "hospital-dha",
+   "limit": 2,
+   "reason": "Selection continuity: adding a noise column swaps one predictive statement in the report (one on MS_FTE out, one on N_MD_P_DCD in), where main shows no change. The report now fills the slots that class rationing used to leave empty, so more statements near the bottom of the ranking are selected and one of them changes. Column-order sensitivity falls by 16 on the same run (invariance.reverse 63 -> 47)."
+  },
+  {
    "metric": "redundancy.finding_permille_target",
    "scope": "bike-sharing-hourly",
    "limit": 869,
