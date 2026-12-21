@@ -191,6 +191,7 @@ upgrades a statement to an exact constraint.
 | `entity_total_tail` | `outlier_entity` | The entity's total of the measure sits in the tail of the entity totals. |
 | `in_progress_spells` | `statistical` | Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way. |
 | `nominal_pair` | `statistical` | The association of two categorical columns. |
+| `conditional_spread` | `statistical` | The spread of one numeric column changes by a factor of at least three across quantile bins of another, behind a weak pooled association. |
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
 | `reversal` | `conditioned_association` | The pooled association reverses direction within every usable level of the stratifier. |
@@ -2114,6 +2115,30 @@ role, so a bare week integer with the measure role is not a target.
 The passes' coverage entries state the exclusion. A `roles` entry
 for the axis column is an explicit user declaration and wins over
 the structural default; `time` chooses which column the axis is.
+
+### Spread that fans out behind a weak association
+
+When half the rows follow y = 4x and half y = -4x, the mean of y does
+not move with x and every association measure calls the pair weak,
+though x decides how far from zero y lies. After the association
+passes, a designated numeric target is checked against every other
+numeric column. With no target, or a target that is not numeric, both
+directions of each numeric pair an association statement names are
+checked instead. At most 64 pairs are checked, the first in name
+order, and the coverage entry says how many were dropped. The
+other column is cut into ten quantile bins of at least 30 rows, and
+the standard deviation of the target is taken in each.
+
+The pair is stated, as a `statistical` statement with form
+`conditional_spread` from the `fan_spread` method, when the pooled
+Pearson correlation is at most 0.3, the largest bin spread is at
+least three times the smallest, and the bin spreads follow the other
+column with a Spearman correlation of at least 0.8: rising, falling,
+or growing with the distance from its median. When Sarle's
+bimodality coefficient exceeds 0.6 in both outermost bins, the claim
+adds that the target splits into two groups there, as a mixture of
+opposite relations would. The evidence carries the bin centres and
+spreads, the ratio, the shape and the pooled correlation.
 
 ## Detectors and extensions
 

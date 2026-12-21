@@ -518,6 +518,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "entity_total_tail", finding_type: "outlier_entity", definition: "The entity's total of the measure sits in the tail of the entity totals." },
     FormSpec { form: "in_progress_spells", finding_type: "statistical", definition: "Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way." },
     FormSpec { form: "nominal_pair", finding_type: "statistical", definition: "The association of two categorical columns." },
+    FormSpec { form: "conditional_spread", finding_type: "statistical", definition: "The spread of one numeric column changes by a factor of at least three across quantile bins of another, behind a weak pooled association." },
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
     FormSpec { form: "joint_extremes", finding_type: "statistical", definition: "Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
