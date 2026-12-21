@@ -609,6 +609,95 @@ impl MultiTableReport {
         }
         kept.join("\n")
     }
+
+    pub fn to_brief(&self, budget_chars: usize) -> String {
+        let tables = self
+            .data
+            .get("tables")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        let candidates = self
+            .data
+            .get("candidates")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let overlaps = self
+            .data
+            .get("overlaps")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let strong: Vec<&Value> = candidates
+            .iter()
+            .filter(|c| c.get("tier").and_then(Value::as_str) == Some("strong"))
+            .collect();
+        let weak: Vec<&Value> = candidates
+            .iter()
+            .filter(|c| c.get("tier").and_then(Value::as_str) == Some("weak"))
+            .collect();
+        let noun = if candidates.len() == 1 { "key" } else { "keys" };
+        let mut lines = vec![format!(
+            "Multi-table brief: {tables} tables, {} FK {noun} ({} strong, {} lower-tier), {} overlap(s).",
+            candidates.len(),
+            strong.len(),
+            weak.len(),
+            overlaps.len()
+        )];
+        for rec in strong.iter().take(10) {
+            lines.push(format!(
+                "- strong: {}.{} -> {}.{} ({}/{} distinct)",
+                rec["child_table"].as_str().unwrap_or(""),
+                rec["child_column"].as_str().unwrap_or(""),
+                rec["parent_table"].as_str().unwrap_or(""),
+                rec["parent_column"].as_str().unwrap_or(""),
+                rec["child_distinct"].as_u64().unwrap_or(0),
+                rec["parent_distinct"].as_u64().unwrap_or(0),
+            ));
+        }
+        for rec in overlaps.iter().take(5) {
+            lines.push(format!(
+                "- overlap: {}.{} -> {}.{}: {:.1}% ({} orphan rows)",
+                rec["child_table"].as_str().unwrap_or(""),
+                rec["child_column"].as_str().unwrap_or(""),
+                rec["parent_table"].as_str().unwrap_or(""),
+                rec["parent_column"].as_str().unwrap_or(""),
+                rec["containment"].as_f64().unwrap_or(0.0) * 100.0,
+                rec["orphan_rows"].as_u64().unwrap_or(0),
+            ));
+        }
+        for rec in weak.iter().take(5) {
+            lines.push(format!(
+                "- lower-tier: {}.{} -> {}.{} (chance {})",
+                rec["child_table"].as_str().unwrap_or(""),
+                rec["child_column"].as_str().unwrap_or(""),
+                rec["parent_table"].as_str().unwrap_or(""),
+                rec["parent_column"].as_str().unwrap_or(""),
+                fmt_g3(rec["chance_score"].as_f64().unwrap_or(0.0)),
+            ));
+        }
+        let full = lines.join("\n");
+        if full.chars().count() <= budget_chars {
+            return full;
+        }
+        let total_lines = lines.len();
+        let mut kept: Vec<String> = Vec::new();
+        let mut used = 0usize;
+        for (idx, line) in lines.into_iter().enumerate() {
+            let l = line.chars().count();
+            let remaining = total_lines - idx;
+            let note = format!("... ({remaining} more omitted)");
+            let reserve = note.chars().count() + 1;
+            if !kept.is_empty() && used + l + 1 + reserve > budget_chars {
+                kept.push(note);
+                break;
+            }
+            kept.push(line);
+            used += l + 1;
+        }
+        kept.join("\n")
+    }
 }
 
 /// Profile a list of `(table_name, &DataFrame)` pairs for candidate foreign
