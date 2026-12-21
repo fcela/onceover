@@ -4,6 +4,10 @@
                     (category, type) repeat an earlier finding line.
                     A line's column set is that of the finding it
                     stands for (the lead finding of a rolled-up group).
+                    A series statement's kind and period are part of
+                    its relation kind (a weekly cycle, a yearly cycle,
+                    a trend and persistence on one measure are four
+                    facts), as in the digest's own fact keys.
     finding_lines   number of lines the digest parser resolves to
                     findings (one per statement or merged fact).
     finding_permille  characters on finding lines per thousand
@@ -30,6 +34,17 @@ for _mode in ("default", "target"):
     METRICS[f"long_decimals_{_mode}"] = {"direction": "lower", "kind": "count"}
 
 
+def series_kind(finding: dict | None):
+    """The kind and period of a series-pass statement, None otherwise."""
+    if not finding:
+        return None
+    ev = (finding.get("evidence") or [{}])[0]
+    if (ev.get("method") or {}).get("detector") != "series":
+        return None
+    m = ev.get("metrics") or {}
+    return (m.get("kind") or "", m.get("period") or "")
+
+
 def measure(prof) -> dict:
     text = prof.digest(DIGEST_CHARS)
     lines = prof.lines(DIGEST_CHARS)
@@ -41,7 +56,7 @@ def measure(prof) -> dict:
         finding_chars += len(l.text) + 1
         if l.lead is None:
             continue
-        key = (frozenset(l.columns), l.kind)
+        key = (frozenset(l.columns), l.kind, series_kind(l.lead))
         if key in seen:
             repeated += 1
         seen.add(key)

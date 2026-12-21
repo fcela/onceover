@@ -573,15 +573,46 @@ fn run_axis_passes(
                     break_excluded.push(c);
                 }
             }
-            let (f, cov) = profile_breaks(
+            let (mut f, cov) = profile_breaks(
                 ttable,
                 &break_excluded,
                 &state.tier.breaks,
                 time_hint,
                 hinted_only,
             );
+            // A variance change the series pass stated from what its
+            // fitted trend and cycles leave is not restated from the
+            // raw series, where the cycles and the trend move the
+            // break (issue #523).
+            let series_variance: Vec<String> = state
+                .findings
+                .iter()
+                .filter(|x| {
+                    x.evidence.first().is_some_and(|e| {
+                        e.method.detector == "series"
+                            && e.metrics.get("kind").and_then(|k| k.as_str())
+                                == Some("variance_change")
+                    })
+                })
+                .flat_map(|x| x.subject.columns.clone())
+                .collect();
+            let before = f.len();
+            f.retain(|x| {
+                x.finding_type.as_deref() != Some("variance_change")
+                    || !x
+                        .subject
+                        .columns
+                        .iter()
+                        .any(|c| series_variance.contains(c))
+            });
+            let dropped = before - f.len();
             let cov = if cov.ends_with("skipped") {
                 cov
+            } else if dropped > 0 {
+                format!(
+                    "{cov}; {dropped} variance break(s) on measures whose variance change the series pass states from what its fitted structure leaves are not repeated{}{entity_const_note}",
+                    prep.exclusion_note
+                )
             } else {
                 format!("{cov}{}{entity_const_note}", prep.exclusion_note)
             };

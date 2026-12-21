@@ -28,8 +28,8 @@
   {
    "metric": "redundancy.finding_permille_target",
    "scope": "metro-interstate-traffic",
-   "limit": 832,
-   "reason": "Issue #310: same composition change as bank-marketing; 846 -> 832 (1.7%), total rose. Record: docs/benchmarks/2026-11-17-pointed-mode.md."
+   "limit": 829,
+   "reason": "Issue #310: same composition change as bank-marketing; 846 -> 832 (1.7%), total rose. Record: docs/benchmarks/2026-11-17-pointed-mode.md. Also: issue #523 shortens the cycle and trend claims; the finding-line share moves 830 -> 829 while the target total rises 9597 -> 9678."
   },
   {
    "metric": "redundancy.finding_permille_target",
@@ -449,7 +449,7 @@
    "metric": "redundancy.finding_permille_target",
    "scope": "bike-sharing-hourly",
    "limit": 869,
-   "reason": "Issue #589: merging repeated-tick excursions by distinct tick rank reduces findings on bike-sharing-hourly (92 -> 82) while improving truth.ok (90 -> 92), truth.not_checkable (134 -> 122), weighted.weighted_findings (12 -> 13), planted.line_sum_4k (49 -> 48), and redundancy.finding_permille_default (873 -> 874); target-mode finding_lines_target shifts 21 -> 20 and finding_permille_target moves 870 -> 869 (-0.1%). Held-out sec-edgar-company-facts also improves truth.ok (84 -> 88), reference.should_full_target (0 -> 1), and invariance.total (30 -> 28)."
+   "reason": "Issue #589: merging repeated-tick excursions by distinct tick rank reduces findings on bike-sharing-hourly (92 -> 82) while improving truth.ok (90 -> 92), truth.not_checkable (134 -> 122), weighted.weighted_findings (12 -> 13), planted.line_sum_4k (49 -> 48), and redundancy.finding_permille_default (873 -> 874); target-mode finding_lines_target shifts 21 -> 20 and finding_permille_target moves 870 -> 869 (-0.1%). Held-out sec-edgar-company-facts also improves truth.ok (84 -> 88), reference.should_full_target (0 -> 1), and invariance.total (30 -> 28). Also: issue #523 shortens the cycle and trend claims so the count identity stays in the 4k digest; the finding-line share moves 870 -> 869 while the target total rises 9597 -> 9678."
   },
   {
    "metric": "invariance.noise",
