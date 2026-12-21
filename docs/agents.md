@@ -41,13 +41,14 @@ over one implementation:
   `cargo fmt --check`.
 - Notebooks committed to git are committed executed; the notebook
   check (`scripts/check_notebook.py`) fails otherwise.
-- The book (`docs/book/`) is executable too, but neither the gate
-  nor PR CI builds it: the Docs workflow runs only on pushes to
-  `main`, so a broken page surfaces only after merge. A change
-  that alters report output (schema version, the frame section,
-  digest shape, finding text) must run
-  `bash docs/book/build-html.sh` (strict, executed) before merge
-  and update every page that renders the changed output.
+- The book (`docs/book/`) is executable too. The Docs workflow
+  builds it on pull requests as well as on pushes to `main`
+  (deploying only from `main`), so a page broken by a detector
+  change fails before merge. A change that alters report output
+  (schema version, the frame section, digest shape, finding text)
+  must still update every page that renders the changed output;
+  `bash docs/book/build-html.sh` (strict, executed) is the local
+  equivalent.
 
 ## Benchmarks
 
