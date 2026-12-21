@@ -1054,21 +1054,16 @@ impl Candidate {
     /// first (the data-error signal), then exact orders between
     /// unrelated columns, then exact orders between functionally
     /// related columns. Within a class, tighter violation shares
-    /// and wider row support rank first; the column order breaks
-    /// remaining ties, so the ranking is deterministic.
-    fn rank_key(&self) -> (u8, f64, std::cmp::Reverse<usize>, usize, usize) {
+    /// and wider row support rank first; the caller breaks the
+    /// remaining ties by the two columns' names, so the ranking does
+    /// not depend on where the columns sit in the table.
+    fn rank_key(&self) -> (u8, f64, std::cmp::Reverse<usize>) {
         let class = match (self.violations, self.derived) {
             (0, true) => 2,
             (0, false) => 1,
             _ => 0,
         };
-        (
-            class,
-            self.violation_share(),
-            std::cmp::Reverse(self.n),
-            self.lower,
-            self.upper,
-        )
+        (class, self.violation_share(), std::cmp::Reverse(self.n))
     }
     fn score(&self) -> f64 {
         match (self.violations, self.derived) {
@@ -1172,7 +1167,13 @@ pub fn order_constraints(table: &TypedTable, cfg: &OrderConfig) -> OrderOutcome 
     let mut candidates: Vec<Candidate> = evaluated.into_iter().filter_map(|(c, _)| c).collect();
 
     out.pairs_passing = candidates.len();
-    candidates.sort_by(|p, q| p.rank_key().partial_cmp(&q.rank_key()).unwrap());
+    let names = |c: &Candidate| (&table.names[c.lower], &table.names[c.upper]);
+    candidates.sort_by(|p, q| {
+        p.rank_key()
+            .partial_cmp(&q.rank_key())
+            .unwrap()
+            .then_with(|| names(p).cmp(&names(q)))
+    });
     for c in candidates.into_iter().take(MAX_FINDINGS) {
         out.findings.push(build_finding(table, &c));
     }

@@ -288,12 +288,14 @@ pub struct SelectionPolicy {
     /// Turned-away counts are returned by
     /// `select_findings_counted` and reported in coverage.
     pub max_findings_per_group: usize,
-    /// The hygiene reserve (issue #271): under cap pressure, at
-    /// most this many of the `max_findings` slots may be taken
-    /// by hygiene-class statements (see `statement_class`).
-    /// Hygiene is admitted last; if structure and shape
-    /// candidates run out first, the report is shorter than
-    /// `max_findings` rather than padded past the reserve.
+    /// The hygiene reserve (issue #271): under cap pressure, this
+    /// many hygiene-class statements (see `statement_class`) are
+    /// admitted ahead of structure and shape, and the rest are
+    /// admitted only into slots left once every other class has
+    /// been offered. Slots the rationing leaves empty are filled
+    /// from the statements it turned away, in score order, so the
+    /// report keeps `max_findings` statements whenever the
+    /// candidates exceed it.
     pub hygiene_reserve: usize,
 }
 impl Default for SelectionPolicy {
@@ -1495,6 +1497,31 @@ struct Admission<'a> {
     pressure_per_detector: BTreeMap<String, usize>,
     hygiene_count: usize,
     reserve_capped: usize,
+    /// Why the last call to `admit_rationed` refused its statement,
+    /// when the refusal was a rationing one (the backfill below
+    /// gives those statements a second chance).
+    last_rationed: Option<Rationed>,
+}
+
+/// A rationing refusal under cap pressure, so a backfilled
+/// statement can take its count back.
+#[derive(Clone)]
+enum Rationed {
+    Reserve,
+    Group {
+        label: String,
+        detector: Option<String>,
+    },
+    PressureDetector(String),
+}
+
+fn decrement(map: &mut BTreeMap<String, usize>, key: &str) {
+    if let Some(n) = map.get_mut(key) {
+        *n -= 1;
+        if *n == 0 {
+            map.remove(key);
+        }
+    }
 }
 
 impl Admission<'_> {
@@ -1562,12 +1589,14 @@ impl Admission<'_> {
     /// Rationing counters advance only on a successful
     /// admission, so they count selected statements exactly.
     fn admit_rationed(&mut self, f: Finding, selected: &mut Vec<Finding>) -> Option<String> {
+        self.last_rationed = None;
         if !self.pressure {
             return self.admit(f, selected);
         }
         let class = statement_class(&f);
         if class == StatementClass::Hygiene && self.hygiene_count >= self.policy.hygiene_reserve {
             self.reserve_capped += 1;
+            self.last_rationed = Some(Rationed::Reserve);
             return None;
         }
         let key = group_key(&f);
@@ -1576,9 +1605,17 @@ impl Admission<'_> {
                 >= self.policy.max_findings_per_group
         {
             *self.group_capped.entry(group_label(&f)).or_default() += 1;
-            if let Some(detector) = f.evidence.first().map(|e| e.method.detector.clone()) {
-                *self.group_capped_by_detector.entry(detector).or_default() += 1;
+            let detector = f.evidence.first().map(|e| e.method.detector.clone());
+            if let Some(detector) = &detector {
+                *self
+                    .group_capped_by_detector
+                    .entry(detector.clone())
+                    .or_default() += 1;
             }
+            self.last_rationed = Some(Rationed::Group {
+                label: group_label(&f),
+                detector,
+            });
             return None;
         }
         // The pressure-only per-detector caps (issue #271): a
@@ -1597,6 +1634,7 @@ impl Admission<'_> {
                     >= cap
                 {
                     *self.capped.entry(detector.clone()).or_default() += 1;
+                    self.last_rationed = Some(Rationed::PressureDetector(detector.clone()));
                     return None;
                 }
             }
@@ -1880,7 +1918,16 @@ pub fn select_findings_counted(
         pressure_per_detector: BTreeMap::new(),
         hygiene_count: 0,
         reserve_capped: 0,
+        last_rationed: None,
     };
+    // Statements the rationing turned away, kept for the backfill
+    // with their position in the standing order.
+    let rank_of: BTreeMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.as_str(), i))
+        .collect();
+    let mut rationed_out: Vec<(usize, Finding, Rationed)> = Vec::new();
     let mut selected: Vec<Finding> = Vec::new();
     let mut grouped: Vec<Finding> = Vec::new();
     for key in &sequence {
@@ -1977,6 +2024,9 @@ pub fn select_findings_counted(
             continue;
         };
         let is_lead = lead_of.get(key).copied();
+        // A family lead is not kept for the backfill: its members
+        // have already competed on their own once it failed.
+        let kept = (pressure && is_lead.is_none()).then(|| f.clone());
         match admission.admit_rationed(f, &mut selected) {
             Some(id) => {
                 if let Some(fi) = is_lead {
@@ -1988,6 +2038,38 @@ pub fn select_findings_counted(
                 if let Some(fi) = is_lead {
                     fam_state.insert(fi, FamState::LeadFailed);
                 }
+                if let (Some(f), Some(why)) = (kept, admission.last_rationed.take()) {
+                    let rank = rank_of.get(key.as_str()).copied().unwrap_or(usize::MAX);
+                    rationed_out.push((rank, f, why));
+                }
+            }
+        }
+    }
+    // The backfill: the rationing decides which statements go when
+    // the candidates exceed the cap, not how short the report is.
+    // Slots it left empty are filled from the statements it turned
+    // away, in the standing score order and under the standing
+    // checks, so one candidate past the cap changes the report by
+    // about one statement rather than by everything the class caps
+    // turn away at once.
+    if pressure && selected.len() < policy.max_findings {
+        rationed_out.sort_by_key(|(rank, _, _)| *rank);
+        for (_, f, why) in rationed_out {
+            if selected.len() >= policy.max_findings {
+                break;
+            }
+            if admission.admit(f, &mut selected).is_none() {
+                continue;
+            }
+            match why {
+                Rationed::Reserve => admission.reserve_capped -= 1,
+                Rationed::Group { label, detector } => {
+                    decrement(&mut admission.group_capped, &label);
+                    if let Some(d) = detector {
+                        decrement(&mut admission.group_capped_by_detector, &d);
+                    }
+                }
+                Rationed::PressureDetector(d) => decrement(&mut admission.capped, &d),
             }
         }
     }
