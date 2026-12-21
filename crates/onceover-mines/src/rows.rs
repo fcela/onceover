@@ -384,40 +384,50 @@ const FUZZY_PRIOR_MULTIPLE: f64 = 10.0;
 /// Whether two strings are one value misspelt: at most
 /// `FUZZY_MAX_EDITS` edits and a similarity of at least
 /// `FUZZY_SIMILARITY`.
-fn misspelt(a: &str, b: &str) -> bool {
-    let (la, lb) = (a.chars().count(), b.chars().count());
+fn misspelt(a: &[char], b: &[char]) -> bool {
+    let (la, lb) = (a.len(), b.len());
     if la.abs_diff(lb) > FUZZY_MAX_EDITS {
         return false;
     }
-    let longer = la.max(lb).min(FUZZY_MAX_CHARS).max(1);
-    let sim = similarity(a, b);
-    let edits = ((1.0 - sim) * longer as f64).round() as usize;
-    edits <= FUZZY_MAX_EDITS && sim >= FUZZY_SIMILARITY
+    let longer = la.max(lb).max(1);
+    match bounded_edits(a, b, FUZZY_MAX_EDITS) {
+        Some(edits) => 1.0 - edits as f64 / longer as f64 >= FUZZY_SIMILARITY,
+        None => false,
+    }
 }
 
-/// One minus the Levenshtein distance over the longer length, on
-/// lowercased, trimmed strings of at most `FUZZY_MAX_CHARS`.
-fn similarity(a: &str, b: &str) -> f64 {
-    let a: Vec<char> = a.chars().take(FUZZY_MAX_CHARS).collect();
-    let b: Vec<char> = b.chars().take(FUZZY_MAX_CHARS).collect();
-    if a == b {
-        return 1.0;
+/// The Levenshtein distance between `a` and `b` when it is at most
+/// `max`, computed in a band of width 2 max + 1 around the diagonal
+/// and abandoned once every cell of a row exceeds `max`.
+fn bounded_edits(a: &[char], b: &[char], max: usize) -> Option<usize> {
+    let (n, m) = (a.len(), b.len());
+    if n.abs_diff(m) > max {
+        return None;
     }
-    let longer = a.len().max(b.len());
-    if longer == 0 {
-        return 1.0;
-    }
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0usize; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
+    let big = max + 1;
+    let mut prev: Vec<usize> = (0..=m).map(|j| j.min(big)).collect();
+    let mut cur = vec![big; m + 1];
+    for i in 1..=n {
+        let lo = i.saturating_sub(max).max(1);
+        let hi = (i + max).min(m);
+        cur.iter_mut().for_each(|c| *c = big);
+        cur[0] = i.min(big);
+        let mut row_min = cur[0];
+        for j in lo..=hi {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let v = (prev[j] + 1)
+                .min(cur[j - 1] + 1)
+                .min(prev[j - 1] + cost)
+                .min(big);
+            cur[j] = v;
+            row_min = row_min.min(v);
+        }
+        if row_min > max {
+            return None;
         }
         std::mem::swap(&mut prev, &mut cur);
     }
-    1.0 - prev[b.len()] as f64 / longer as f64
+    (prev[m] <= max).then_some(prev[m])
 }
 
 /// A field's value in a row, compared exactly: text lowercased and
@@ -456,7 +466,12 @@ enum Level {
 struct Field {
     col: usize,
     text: bool,
-    values: Vec<Option<FieldValue>>,
+    /// Each row's value as a code into this field's distinct values;
+    /// equal codes are equal values.
+    codes: Vec<Option<u32>>,
+    /// The distinct text values by code (lowercased, trimmed, at most
+    /// `FUZZY_MAX_CHARS` characters); empty for other fields.
+    texts: Vec<Vec<char>>,
     /// Log likelihood ratio by level: equal, similar, different.
     weight: [f64; 3],
     /// Chance rates by level: equal, similar, different, missing.
@@ -465,9 +480,11 @@ struct Field {
 
 impl Field {
     fn level(&self, i: usize, j: usize) -> Level {
-        match (&self.values[i], &self.values[j]) {
+        match (self.codes[i], self.codes[j]) {
             (Some(a), Some(b)) if a == b => Level::Equal,
-            (Some(FieldValue::Text(a)), Some(FieldValue::Text(b))) if misspelt(a, b) => {
+            (Some(a), Some(b))
+                if self.text && misspelt(&self.texts[a as usize], &self.texts[b as usize]) =>
+            {
                 Level::Similar
             }
             (Some(_), Some(_)) => Level::Different,
@@ -575,18 +592,44 @@ fn fuzzy_duplicates(table: &TypedTable, findings: &mut Vec<Finding>) -> Option<S
             continue;
         }
         let text = is_text(col);
-        let values: Vec<Option<FieldValue>> = (0..n).map(|r| field_value(col, r)).collect();
-        if !text && col.null_count() == 0 {
-            let distinct: std::collections::HashSet<&FieldValue> =
-                values.iter().flatten().collect();
-            if distinct.len() == n {
-                continue;
-            }
+        let mut index: std::collections::HashMap<FieldValue, u32> =
+            std::collections::HashMap::new();
+        let mut texts: Vec<Vec<char>> = Vec::new();
+        // A text value is trimmed and lowercased once per distinct raw
+        // string.
+        let mut raw: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        let codes: Vec<Option<u32>> = (0..n)
+            .map(|r| {
+                let raw_str = if text { col.str_at(r) } else { None };
+                if let Some(&code) = raw_str.and_then(|s| raw.get(s)) {
+                    return Some(code);
+                }
+                let v = field_value(col, r)?;
+                if let Some(&code) = index.get(&v) {
+                    if let Some(s) = raw_str {
+                        raw.insert(s, code);
+                    }
+                    return Some(code);
+                }
+                let code = index.len() as u32;
+                if let FieldValue::Text(t) = &v {
+                    texts.push(t.chars().take(FUZZY_MAX_CHARS).collect());
+                }
+                index.insert(v, code);
+                if let Some(s) = raw_str {
+                    raw.insert(s, code);
+                }
+                Some(code)
+            })
+            .collect();
+        if !text && col.null_count() == 0 && index.len() == n {
+            continue;
         }
         fields.push(Field {
             col: c,
             text,
-            values,
+            codes,
+            texts,
             weight: [0.0; 3],
             chance: [0.0; 4],
         });
@@ -643,85 +686,126 @@ fn fuzzy_duplicates(table: &TypedTable, findings: &mut Vec<Finding>) -> Option<S
     }
     let threshold = (FUZZY_PRIOR_MULTIPLE * n as f64).ln();
     // Candidate pairs from blocks on single fields.
-    let mut blocks: std::collections::HashMap<(usize, u8, FieldValue), Vec<u32>> =
-        std::collections::HashMap::new();
-    for (k, f) in fields.iter().enumerate() {
-        for (r, v) in f.values.iter().enumerate() {
-            let Some(v) = v else { continue };
-            blocks.entry((k, 0, v.clone())).or_default().push(r as u32);
-            if let FieldValue::Text(t) = v {
-                let chars: Vec<char> = t.chars().collect();
-                if chars.len() >= 2 * FUZZY_AFFIX {
-                    let head: String = chars[..FUZZY_AFFIX].iter().collect();
-                    let tail: String = chars[chars.len() - FUZZY_AFFIX..].iter().collect();
-                    blocks
-                        .entry((k, 1, FieldValue::Text(head)))
-                        .or_default()
-                        .push(r as u32);
-                    blocks
-                        .entry((k, 2, FieldValue::Text(tail)))
-                        .or_default()
-                        .push(r as u32);
-                }
+    // Blocks on single fields: for each field, the rows sharing a
+    // value code, and for text the rows sharing a prefix or a suffix.
+    let mut groups: Vec<Vec<u32>> = Vec::new();
+    for f in &fields {
+        let mut affix: std::collections::HashMap<&[char], u32> = std::collections::HashMap::new();
+        let mut affixes: Vec<Option<(u32, u32)>> = Vec::with_capacity(f.texts.len());
+        for t in &f.texts {
+            if t.len() >= 2 * FUZZY_AFFIX {
+                let next = affix.len() as u32;
+                let head = *affix.entry(&t[..FUZZY_AFFIX]).or_insert(next);
+                let next = affix.len() as u32;
+                let tail = *affix.entry(&t[t.len() - FUZZY_AFFIX..]).or_insert(next);
+                affixes.push(Some((head, tail)));
+            } else {
+                affixes.push(None);
             }
         }
+        let distinct = f
+            .codes
+            .iter()
+            .flatten()
+            .max()
+            .map_or(0, |m| *m as usize + 1);
+        let mut by_value: Vec<Vec<u32>> = vec![Vec::new(); distinct];
+        let mut by_affix: Vec<Vec<u32>> = vec![Vec::new(); 2 * affix.len()];
+        for (r, code) in f.codes.iter().enumerate() {
+            let Some(code) = *code else { continue };
+            by_value[code as usize].push(r as u32);
+            if let Some(Some((head, tail))) = affixes.get(code as usize) {
+                by_affix[2 * *head as usize].push(r as u32);
+                by_affix[2 * *tail as usize + 1].push(r as u32);
+            }
+        }
+        groups.extend(
+            by_value
+                .into_iter()
+                .chain(by_affix)
+                .filter(|rows| (2..=FUZZY_MAX_BLOCK).contains(&rows.len())),
+        );
     }
-    let mut keys: Vec<&(usize, u8, FieldValue)> = blocks
-        .iter()
-        .filter(|(_, rows)| (2..=FUZZY_MAX_BLOCK).contains(&rows.len()))
-        .map(|(k, _)| k)
-        .collect();
-    keys.sort_by_key(|k| (blocks[*k][0], k.0, k.1));
-    let mut candidates: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut candidates: Vec<u64> = Vec::new();
     let mut truncated = false;
-    'blocks: for key in keys {
-        let rows = &blocks[key];
+    'blocks: for rows in &groups {
         for (a, &i) in rows.iter().enumerate() {
             for &j in &rows[a + 1..] {
-                if candidates.len() >= FUZZY_MAX_CANDIDATES {
+                if candidates.len() >= 4 * FUZZY_MAX_CANDIDATES {
                     truncated = true;
                     break 'blocks;
                 }
                 let (lo, hi) = (i.min(j) as u64, i.max(j) as u64);
-                candidates.insert((lo << 32) | hi);
+                candidates.push((lo << 32) | hi);
             }
         }
     }
-    let mut ordered: Vec<u64> = candidates.into_iter().collect();
-    ordered.sort_unstable();
+    candidates.par_sort_unstable();
+    candidates.dedup();
+    if candidates.len() > FUZZY_MAX_CANDIDATES {
+        candidates.truncate(FUZZY_MAX_CANDIDATES);
+        truncated = true;
+    }
+    let ordered = candidates;
     let mut parent: Vec<usize> = (0..n).collect();
     let mut pairs = 0usize;
     let mut similar_by: BTreeMap<usize, usize> = BTreeMap::new();
     let mut different_by: BTreeMap<usize, usize> = BTreeMap::new();
     let mut example: Option<(usize, usize, usize)> = None;
-    for key in &ordered {
-        let (i, j) = ((key >> 32) as usize, (key & 0xFFFF_FFFF) as usize);
-        let mut score = 0.0;
-        let (mut diff, mut unequal) = (0usize, 0usize);
-        let mut similar: Vec<usize> = Vec::new();
-        let mut different: Vec<usize> = Vec::new();
-        for (k, f) in fields.iter().enumerate() {
-            let level = f.level(i, j);
-            score += f.weight_of(level);
-            match level {
-                Level::Similar => {
-                    unequal += 1;
-                    similar.push(k);
+    // Fields in order of how much an outright difference costs, so a
+    // pair that cannot match is dropped after the fewest comparisons;
+    // `rest_max[k]` is the most the fields from k on can still add.
+    let mut order: Vec<usize> = (0..fields.len()).collect();
+    order.sort_by(|&a, &b| {
+        fields[a].weight[2]
+            .total_cmp(&fields[b].weight[2])
+            .then(a.cmp(&b))
+    });
+    let mut rest_max = vec![0.0f64; order.len() + 1];
+    for (pos, &k) in order.iter().enumerate().rev() {
+        let best = fields[k].weight[0].max(fields[k].weight[1]).max(0.0);
+        rest_max[pos] = rest_max[pos + 1] + best;
+    }
+    // Each candidate pair scored on its own (in parallel); the pairs
+    // that pass are joined in their sorted order below, so the result
+    // does not depend on the thread schedule.
+    let passing: Vec<(usize, usize, Vec<usize>, Vec<usize>)> = ordered
+        .par_iter()
+        .filter_map(|key| {
+            let (i, j) = ((key >> 32) as usize, (key & 0xFFFF_FFFF) as usize);
+            let mut score = 0.0;
+            let (mut diff, mut unequal) = (0usize, 0usize);
+            let mut similar: Vec<usize> = Vec::new();
+            let mut different: Vec<usize> = Vec::new();
+            for (pos, &k) in order.iter().enumerate() {
+                let f = &fields[k];
+                let level = f.level(i, j);
+                score += f.weight_of(level);
+                match level {
+                    Level::Similar => {
+                        unequal += 1;
+                        similar.push(k);
+                    }
+                    Level::Different => {
+                        unequal += 1;
+                        diff += 1;
+                        different.push(k);
+                    }
+                    _ => {}
                 }
-                Level::Different => {
-                    unequal += 1;
-                    diff += 1;
-                    different.push(k);
+                if diff > FUZZY_MAX_DIFFERENT || score + rest_max[pos + 1] < threshold {
+                    return None;
                 }
-                _ => {}
             }
-            if diff > FUZZY_MAX_DIFFERENT {
-                break;
+            if unequal < FUZZY_MIN_UNEQUAL || score < threshold {
+                return None;
             }
-        }
-        if diff > FUZZY_MAX_DIFFERENT || unequal < FUZZY_MIN_UNEQUAL || score < threshold {
-            continue;
-        }
+            similar.sort_unstable();
+            different.sort_unstable();
+            Some((i, j, similar, different))
+        })
+        .collect();
+    for (i, j, similar, different) in passing {
         pairs += 1;
         for &k in &similar {
             *similar_by.entry(fields[k].col).or_default() += 1;
