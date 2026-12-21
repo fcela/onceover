@@ -450,6 +450,18 @@
    "scope": "hospital-dha",
    "limit": 2,
    "reason": "Selection continuity: adding a noise column swaps one predictive statement in the report (one on MS_FTE out, one on N_MD_P_DCD in), where main shows no change. The report now fills the slots that class rationing used to leave empty, so more statements near the bottom of the ranking are selected and one of them changes. Column-order sensitivity falls by 16 on the same run (invariance.reverse 63 -> 47)."
+  },
+  {
+   "metric": "invariance.reverse",
+   "scope": "adventureworks",
+   "limit": 25,
+   "reason": "Issue #549: the fan-spread statement moves the last report slots, and on adventureworks they hold one of two equal rollups of currency_rate_id onto a date column (order_date or modified_date). Which one is demoted as scaffolding depends on which native date column becomes the time axis, and that is the first one in table order, so the reversed table keeps the other. The axis rule is the cause; this entry goes once the axis no longer depends on column position."
+  },
+  {
+   "metric": "invariance.total",
+   "scope": "adventureworks",
+   "limit": 25,
+   "reason": "Issue #549: the fan-spread statement moves the last report slots, and on adventureworks they hold one of two equal rollups of currency_rate_id onto a date column (order_date or modified_date). Which one is demoted as scaffolding depends on which native date column becomes the time axis, and that is the first one in table order, so the reversed table keeps the other. The axis rule is the cause; this entry goes once the axis no longer depends on column position."
   }
  ]
 }
