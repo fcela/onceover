@@ -516,6 +516,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "first_activity", finding_type: "first_activity", definition: "Entities first become active on the measure after their first observed period." },
     FormSpec { form: "per_period_top_share", finding_type: "concentration_over_time", definition: "The share of the measure held by the top entities in each period." },
     FormSpec { form: "entity_total_tail", finding_type: "outlier_entity", definition: "The entity's total of the measure sits in the tail of the entity totals." },
+    FormSpec { form: "in_progress_spells", finding_type: "statistical", definition: "Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way." },
     FormSpec { form: "nominal_pair", finding_type: "statistical", definition: "The association of two categorical columns." },
     FormSpec { form: "conditional_spread", finding_type: "statistical", definition: "The spread of one numeric column changes by a factor of at least three across quantile bins of another, behind a weak pooled association." },
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
@@ -2176,6 +2177,17 @@ impl Finding {
                         json!("rows missing a condition value are outside the slice; rows missing the target count as not extreme and not positive")
                     },
                 );
+            }
+            Pattern::GroupContrast => {
+                // A level-dependent contrast (issue #501) names one
+                // level of its grouping column: the level is part of
+                // the statement's identity, or two levels' statements
+                // on the same columns would merge into one.
+                if metrics.get("kind").and_then(Value::as_str) == Some("interaction") {
+                    if let Some(v) = metrics.get("level") {
+                        spec.definition.insert("level".into(), v.clone());
+                    }
+                }
             }
             Pattern::LevelContrast => {
                 // The level is part of the statement's identity:

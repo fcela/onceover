@@ -325,6 +325,17 @@ pub fn outcome_account(
                 fmt_float(linear_mean),
             ),
         };
+        // A heavy upper tail is part of what the outcome is (#544):
+        // its mean and spread are unstable and its high quantiles
+        // come from the tail.
+        let tail = crate::tail_index::upper_tail(&values).filter(|t| t.heavy());
+        let claim = match &tail {
+            Some(t) => format!(
+                "{claim} Its upper tail is as heavy as a power law: {}.",
+                t.describe()
+            ),
+            None => claim,
+        };
         let (median, mean, q1, q3, min, max) = match wrap {
             Some(w) => (
                 w.show(median),
@@ -348,6 +359,10 @@ pub fn outcome_account(
             ("min".into(), json!(min)),
             ("max".into(), json!(max)),
         ]);
+        if let Some(t) = &tail {
+            metrics.insert("tail_index".into(), json!(t.alpha));
+            metrics.insert("tail_index_by_share".into(), json!(t.alphas));
+        }
         if let Some(w) = wrap {
             metrics.insert("wrap_period".into(), json!(w.period));
             metrics.insert("circular_mean".into(), json!(w.show(w.centre)));

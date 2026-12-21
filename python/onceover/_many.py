@@ -74,6 +74,9 @@ class MultiTableReport:
     def to_digest(self, budget_chars: int = 4000) -> str:
         return self._native.to_digest(budget_chars=budget_chars)
 
+    def to_brief(self, budget_chars: int = 2500) -> str:
+        return self._native.to_brief(budget_chars=budget_chars)
+
     def __repr__(self) -> str:
         strong = sum(1 for c in self.candidates if c["tier"] == "strong")
         return (
