@@ -94,6 +94,44 @@ def test_shrunk_but_clear_and_reversed_differences_are_not_called_gone():
     assert sum(m[k] for k in ("held", "gone", "weakened", "reversed", "not_attributable")) == len(v)
 
 
+def test_shrunk_but_clear_difference_on_an_unshifted_measure_is_weakened():
+    # m_06's raw difference is partly carried by six treated rows in
+    # three batches the pooled difference cannot use (fewer than three
+    # treated rows each). Within the usable batches it is still clear
+    # of zero but under half its raw size, and batch does not shift it.
+    rng = np.random.default_rng(1)
+    sizes = {1: 200, 2: 200, 3: 100, 4: 100, 5: 100}
+    batch = np.concatenate([[b] * s for b, s in sizes.items()])
+    treated = np.zeros(len(batch), int)
+    for b, share in ((1, 0.3), (2, 0.7)):
+        idx = np.where(batch == b)[0]
+        treated[rng.choice(idx, int(share * len(idx)), replace=False)] = 1
+    uncovered = []
+    for b in (3, 4, 5):
+        idx = np.where(batch == b)[0]
+        treated[idx[:2]] = 1
+        uncovered += list(idx[:2])
+    n = len(batch)
+    data = {"batch": batch, "treated": treated}
+    for j in range(6):
+        data[f"m_{j:02d}"] = rng.normal(0, 1, n) + 1.5 * (batch == 2)
+    x = rng.normal(0, 1, n) + 0.6 * treated
+    x[uncovered] += 20
+    data["m_06"] = x
+    rep = onceover.profile(
+        pl.DataFrame(data), target="treated", hints={"contrast": ("treated", 1)}
+    )
+    f, v = _verdicts(rep)
+    (row,) = [r for r in f["evidence"][0]["metrics"]["measures"] if r["measure"] == "m_06"]
+    assert row["stratifier_shift_p"] > 1e-3
+    assert abs(row["adjusted_difference"] / row["adjusted_se"]) >= 3
+    assert abs(row["adjusted_difference"]) < abs(row["difference"]) / 2
+    assert v["m_06"] == "weakened", v
+    still = f["claim"].split("but by less than half as much, or not clearly (")[1].split(")")[0]
+    assert "m_06" in still.split(", ")
+    assert "does not move" not in f["claim"]
+
+
 def test_float_coded_batch_is_a_grouping_candidate():
     df = _frame(np.random.default_rng(0), 120, (0.2, 0.8)).with_columns(
         pl.col("batch").cast(pl.Float64)
