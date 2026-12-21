@@ -693,6 +693,17 @@ fn fd_finding(
                 100.0 * (1.0 - g1),
                 violations
             )
+        } else if violations * 200 < n_used {
+            // Under half a percent of violations the share rounds to
+            // 100% in the digest, which then reads "holds on 100% of
+            // rows (1 violations ...)" (issue #561): count instead.
+            format!(
+                "{} → {} holds on all but {} of {} rows",
+                lhs_names.join(", "),
+                rhs_name,
+                violations,
+                n_used
+            )
         } else {
             format!(
                 "{} → {} holds on {:.2}% of rows ({} violations in {} rows)",
@@ -1614,7 +1625,7 @@ mod tests {
             .find(|f| f.claim.contains("key → code"))
             .expect("the one violation still qualifies as an AFD");
         assert!(
-            full_f.claim.contains("1 violations in 600 rows"),
+            full_f.claim.contains("holds on all but 1 of 600 rows"),
             "{}",
             full_f.claim
         );
