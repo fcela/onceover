@@ -446,6 +446,12 @@
    "reason": "Release 0.1.8: calibrated model_failures and outcome statements shift digest finding-char density by 0.8% (870 -> 863), while gate-wide redundancy.finding_permille_target improves 9391 -> 9392."
   },
   {
+   "metric": "redundancy.finding_permille_target",
+   "scope": "bike-sharing-hourly",
+   "limit": 869,
+   "reason": "Issue #589: merging repeated-tick excursions by distinct tick rank reduces findings on bike-sharing-hourly (92 -> 82) while improving truth.ok (90 -> 92), truth.not_checkable (134 -> 122), weighted.weighted_findings (12 -> 13), planted.line_sum_4k (49 -> 48), and redundancy.finding_permille_default (873 -> 874); target-mode finding_lines_target shifts 21 -> 20 and finding_permille_target moves 870 -> 869 (-0.1%). Held-out sec-edgar-company-facts also improves truth.ok (84 -> 88), reference.should_full_target (0 -> 1), and invariance.total (30 -> 28)."
+  },
+  {
    "metric": "invariance.noise",
    "scope": "hospital-dha",
    "limit": 2,

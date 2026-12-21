@@ -456,6 +456,14 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
         {
             key.insert(0, "jump:target".to_string());
         }
+        // A merged temporal excursion (e.g. multi-day subgroup scale break)
+        // shares its (axis, column) key with autocorrelation and partition
+        // findings; keep it distinct from them while still folding multiple
+        // excursions on the same (axis, column) pair to one digest line
+        // (issue #589).
+        if str_field(f, "type") == Some("transient_excursion") {
+            key.insert(0, "excursion".to_string());
+        }
         if let Some(&slot) = by_key.get(&key) {
             let cur = facts[slot].rep;
             let new_key = (fact_precedence(f), -f64_field(f, "interestingness"));

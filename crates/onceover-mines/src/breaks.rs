@@ -1943,7 +1943,19 @@ fn excursion_scan(points: &[(Tick, u32, f64)], axis: Axis, cfg: &BreaksConfig) -
         Some(p) => p,
         None => cfg.excursion_window / 2,
     };
-    // Runs of flagged points, bridging short unflagged stretches.
+    // Assign each distinct tick a dense rank so panel tables with multiple
+    // rows per timestamp merge contiguous multi-day excursions by tick
+    // distance rather than raw row distance (issue #589). Single-row-per-tick
+    // series keep `tick_idx[i] == i` identically.
+    let mut tick_idx: Vec<usize> = Vec::with_capacity(n);
+    let mut rank = 0usize;
+    for i in 0..n {
+        if i > 0 && points[i].0 != points[i - 1].0 {
+            rank += 1;
+        }
+        tick_idx.push(rank);
+    }
+    // Runs of flagged points, bridging short unflagged stretches by tick rank.
     let mut runs: Vec<(usize, usize, usize)> = Vec::new();
     let mut i = 0usize;
     while i < n {
@@ -1956,7 +1968,7 @@ fn excursion_scan(points: &[(Tick, u32, f64)], axis: Axis, cfg: &BreaksConfig) -
         while j < n {
             if flagged[j] {
                 last = j;
-            } else if j - last > cfg.excursion_merge_gap {
+            } else if tick_idx[j] - tick_idx[last] > cfg.excursion_merge_gap {
                 break;
             }
             j += 1;
@@ -1994,7 +2006,7 @@ fn excursion_scan(points: &[(Tick, u32, f64)], axis: Axis, cfg: &BreaksConfig) -
         // Poisson chance alone; excluding other runs from the
         // background understates the true marginal rate by 10-50x.
         let other_flagged = total_flagged.saturating_sub(in_run);
-        if last - start >= max_span
+        if tick_idx[last] - tick_idx[start] >= max_span
             || !event_is_temporal(last - start + 1, in_run, n, other_flagged, lone_points)
         {
             continue;
@@ -2182,6 +2194,32 @@ mod excursion_tests {
     fn constant_series_has_no_events() {
         let ys = vec![7.0; 600];
         assert!(excursion_scan(&series(&ys), Axis::Date, &cfg()).is_empty());
+    }
+
+    #[test]
+    fn panel_multi_day_subgroup_spike_merges_to_one_event() {
+        // 24 entities per day across 180 days; 7 entities spike 3.6x on days 60..=75.
+        let mut points: Vec<(Tick, u32, f64)> = Vec::new();
+        let mut row = 0u32;
+        for d in 0..180i64 {
+            for e in 0..24 {
+                let mut y = 150.0 + ((e * 7 + d * 3) % 11) as f64 - 5.0;
+                if e < 7 && (60..=75).contains(&d) {
+                    y *= 3.6;
+                }
+                points.push((d as Tick, row, y));
+                row += 1;
+            }
+        }
+        let ev = excursion_scan(&points, Axis::Date, &cfg());
+        assert_eq!(
+            ev.len(),
+            1,
+            "expected 1 merged multi-day subgroup excursion, got {}",
+            ev.len()
+        );
+        assert_eq!(points[ev[0].start].0, 60);
+        assert_eq!(points[ev[0].end].0, 75);
     }
 }
 
