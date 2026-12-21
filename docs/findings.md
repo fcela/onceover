@@ -727,6 +727,47 @@ The same ledger is available in four forms:
   It is an index for sorting and
   filtering; the measurements themselves stay in the JSON findings.
 
+### Records repeated with small differences
+
+The near-duplicate statement compares rows on every column but
+one, so a record entered twice with a typo in two fields (the
+name and the email of one customer), or with a typo and a figure
+that has since moved, escapes it. The `row_consistency` detector
+also compares rows field by field, as in record linkage. Every
+column takes part except a non-text column unique on every row (a
+surrogate id); a text column unique on every row, such as an email
+address, is an identifier and is compared.
+
+Candidate pairs come from blocks on single fields: each field's
+exact value, and the first and last four characters of each text
+field of eight characters or more. A pair is a candidate when any
+one of these agrees, so a duplicate whose spend has moved, or a
+table whose other fields are coarse, is still paired by its text.
+A block of more than 50 rows is skipped, and at most 2,000,000
+candidate pairs are compared (the coverage entry says how many).
+Each field of a candidate pair is equal, similar (a text value at
+most two edits from the other and with one minus the edit
+distance over the longer length at least 0.75, on lowercased
+text) or different. Each level adds the log of how much more often
+it occurs in a duplicate pair (0.9, 0.07 and 0.03 for text; 0.95
+and 0.05 for other fields) than in a random pair, the random rates
+estimated on 20,000 random row pairs. Values are compared, not
+hashes. A pair is stated when its score is at least ln(10 n), at
+most one field differs outright and at least two are not equal.
+
+Pairs are joined into clusters, and the rows beyond one per
+cluster are stated as a `near_duplicate_rows` finding (algorithm
+`record_linkage_score`) when they reach the near-duplicate bar
+and the pairs number at least four times the chance baseline. The
+baseline is the number of random pairs expected to pass the same
+rule if the fields agreed by chance independently of one another,
+and the claim says that it rests on that assumption: fields that
+move together, such as a postcode and a surname, make chance
+agreement more common than it says. The evidence carries the
+compared and varying columns, the pairs in which each column was
+similar or different, the pair, cluster and row counts, the score
+threshold, the candidate count and the baseline.
+
 ### Partitioned scatterplot shapes
 
 Select `detectors=["partition_scagnostics"]` for `partitioned_shape`
