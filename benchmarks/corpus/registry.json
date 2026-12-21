@@ -311,8 +311,8 @@
      "category": "dependencies",
      "type": "predictive",
      "target": "class",
-     "expect": "missed",
-     "note": "The shapes pass does not apply: 'class' is categorical (its coverage entry states the decline), and no other pass states a predictive relation on 'class'. Measured 2026-11-15 (issue #315)."
+     "expect": "found",
+     "note": "Changed 2026-12-21: the predictability pass states 'class is predictable from roots, leafspot_size, ...' (holdout accuracy 0.82 against a 0.13 majority baseline); it was a candidate before but fell outside the report once class rationing left the capped report short, and selection now fills those slots. Earlier note: The shapes pass does not apply: 'class' is categorical (its coverage entry states the decline), and no other pass states a predictive relation on 'class'. Measured 2026-11-15 (issue #315)."
     },
     {
      "kind": "finding",
