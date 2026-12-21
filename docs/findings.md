@@ -736,6 +736,46 @@ states how many rows, pairs and candidate rules the pass examined.
 See the [methodology chapter](book/methodology/partition_scagnostics.ipynb)
 for the scoring and assumptions.
 
+### Heavy upper tails
+
+The outlier scan reports its largest values when they sit far beyond
+the bulk, as candidates for an entry or unit error. A loss column
+drawn from a power law with tail index 1.8 has such values in every
+sample, and they are the observations a reserve depends on. For each
+whole-column high-side extreme statement, the scan fits the column's
+upper tail, leaving out the statement's own rows, with the Hill
+estimator over the top 1%, 2.5% and 5% of
+its positive values (at least 500 positive values, at least 20 order
+statistics each). When the 2.5% estimate is at most 2.5, the three
+estimates agree within a ratio of 1.3, and the statement's cluster is
+a plausible draw from the fitted tail, the statement is replaced by a
+`value_concentration` statement (algorithm `hill_tail_index`) that
+the column's upper tail is as heavy as a power law, with the index,
+its range over the three shares, and, below or near an index of 2,
+that a power law there has no finite variance. The cluster is a
+plausible draw when a Poisson count with the fitted tail's expected
+number of values at or beyond the cluster's innermost extreme reaches
+the cluster's size with probability at least 0.05
+(`cluster_probability` in the evidence). Two values against an
+expectation of about 2 qualify; three values against an expectation
+of 0.1 do not, and stay an extreme-value statement. When the values
+pile up against the column's minimum (the lowest tenth of the bottom
+decile's range holds at least 5% of the decile's values, or a tenth
+of all values sit at the minimum), the statement also names the
+minimum as a lower bound (`lower_bound` in the evidence).
+
+The tail statement comes from the outlier scan, so a column gets one
+only when the scan finds a whole-column cluster to restate, or when
+it is the declared target. A declared purpose names no column, so a
+purpose without a target does not add tail statements of its own.
+
+The outcome account of a numeric target adds the same sentence when
+the target's tail passes the first two conditions, with
+`tail_index` and `tail_index_by_share` in its evidence. A lognormal
+with a large spread can pass in a sample of a few thousand values;
+the statement says the tail is as heavy as a power law, not that it
+is one.
+
 ### Tested associations
 
 Association statements (`associations` category, type `statistical`)

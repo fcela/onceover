@@ -51,6 +51,7 @@ pub mod simpson;
 pub mod slices;
 pub mod slope_stability;
 pub mod surprises;
+pub mod tail_index;
 pub mod targets;
 pub mod trajectory_slices;
 pub mod views;

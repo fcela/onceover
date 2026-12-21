@@ -304,6 +304,149 @@ fn column_values(table: &TypedTable, col: usize) -> Vec<(f64, usize)> {
     out
 }
 
+/// The chance of at least `cluster` values at or beyond a cluster's
+/// innermost extreme when the fitted tail expects `expected` there: a
+/// Poisson tail, P(N >= m) = P(m, expected) for the regularised lower
+/// incomplete gamma.
+fn cluster_probability(cluster: usize, expected: f64) -> f64 {
+    if cluster == 0 {
+        return 1.0;
+    }
+    crate::dep::gamma_p(cluster as f64, expected)
+}
+
+/// A sharp lower bound: the column's minimum, when the values pile up
+/// against it. Over the bottom decile's range, the lowest tenth holds
+/// at least 5% of the decile's values (a floor with its density at
+/// the minimum holds about 10%; a lognormal's thinning lower tail
+/// holds far less).
+fn lower_bound(values: &[f64]) -> Option<f64> {
+    let mut v: Vec<f64> = values.iter().copied().filter(|x| x.is_finite()).collect();
+    if v.len() < 200 {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    let lo = v[0];
+    let q10 = v[v.len() / 10];
+    if q10 <= lo {
+        // A tenth of the values or more sit at the minimum itself.
+        return Some(lo);
+    }
+    let cut = lo + (q10 - lo) / 10.0;
+    let near = v.partition_point(|x| *x <= cut);
+    let decile = v.partition_point(|x| *x <= q10);
+    (near as f64 >= 0.05 * decile as f64).then_some(lo)
+}
+
+/// The column's power-law upper tail, stated in place of a high-side
+/// whole-column extreme statement, when the Hill fit is heavy and
+/// stable and the fitted tail makes the statement's cluster (its
+/// count at or beyond its innermost extreme) a plausible draw.
+fn tail_restatement(table: &TypedTable, f: &Finding) -> Option<Finding> {
+    let ev = f.evidence.first()?;
+    if ev.metrics.get("side").and_then(|v| v.as_str()) != Some("high")
+        || ev.metrics.contains_key("condition_column")
+        || f.subject.columns.len() != 1
+    {
+        return None;
+    }
+    let name = f.subject.columns[0].clone();
+    let ci = table.names.iter().position(|n| *n == name)?;
+    // The tail is fitted without the statement's own rows, so a
+    // planted or mistyped cluster cannot make the tail look heavy
+    // enough to explain itself.
+    let flagged: std::collections::BTreeSet<u64> = ev
+        .metrics
+        .get("extreme_rows")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_u64())
+        .collect();
+    let values: Vec<f64> = column_values(table, ci)
+        .into_iter()
+        .filter(|(_, r)| !flagged.contains(&(*r as u64)))
+        .map(|(v, _)| v)
+        .collect();
+    let fit = crate::tail_index::upper_tail(&values)?;
+    if !fit.heavy() {
+        return None;
+    }
+    let extremes: Vec<f64> = ev
+        .metrics
+        .get("extreme_values")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_f64())
+        .collect();
+    let edge = extremes.iter().copied().fold(f64::INFINITY, f64::min);
+    let top = extremes.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let expected = fit.expected_at_least(edge);
+    if !edge.is_finite() {
+        return None;
+    }
+    // The chance, under the fitted tail, of at least as many values
+    // at or beyond the edge as the statement found (a Poisson count
+    // with the fitted expectation). One value against an expectation
+    // of 0.1 is unremarkable; three against the same expectation are
+    // not draws from that tail.
+    let cluster = extremes.len();
+    let p_cluster = cluster_probability(cluster, expected);
+    if cluster == 0 || p_cluster < 0.05 {
+        return None;
+    }
+    let all: Vec<f64> = column_values(table, ci)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    let floor = lower_bound(&all);
+    let floor_text = floor
+        .map(|v| {
+            format!(
+                ", and its values start sharply at {}, a lower bound",
+                crate::fmt_float(v)
+            )
+        })
+        .unwrap_or_default();
+    let claim = format!(
+        "{name} has an upper tail as heavy as a power law: {}{floor_text}; its largest values, from {} to {}, are expected draws from such a tail rather than a separate cluster",
+        fit.describe(),
+        crate::fmt_float(edge),
+        crate::fmt_float(top),
+    );
+    let mut metrics = ev.metrics.clone();
+    metrics.insert("kind".into(), json!("power_law_tail"));
+    metrics.insert("tail_index".into(), json!(fit.alpha));
+    metrics.insert("tail_index_by_share".into(), json!(fit.alphas));
+    metrics.insert("tail_points".into(), json!(fit.points));
+    metrics.insert("tail_threshold".into(), json!(fit.threshold));
+    metrics.insert("expected_at_or_beyond".into(), json!(expected));
+    metrics.insert("cluster_size".into(), json!(cluster));
+    metrics.insert("cluster_probability".into(), json!(p_cluster));
+    if let Some(v) = floor {
+        metrics.insert("lower_bound".into(), json!(v));
+    }
+    Some(Finding::new(
+        Pattern::ValueConcentration,
+        BTreeMap::from([
+            ("columns".into(), json!([name])),
+            ("column".into(), json!(name)),
+        ]),
+        claim,
+        EvidenceBasis::Estimated,
+        0.7,
+        metrics,
+        Some(
+            "estimate high quantiles from the tail (a fitted power law over a threshold), and do not trim these values as errors"
+                .into(),
+        ),
+        Method::new(
+            "outliers",
+            "hill_tail_index",
+            "Hill estimator over the top 1%, 2.5% and 5% of positive values; stated when the 2.5% estimate is at most 2.5, the three agree within a ratio of 1.3, and a Poisson count with the fitted tail's expectation at or beyond the outlier scan's innermost extreme reaches the scan's number of extremes with probability at least 0.05; a lower bound is stated when the lowest tenth of the bottom decile's range holds at least 5% of the decile's values (onceover v0.1)",
+        ),
+    ))
+}
+
 /// Level labels per row for a conditioning column, if eligible.
 fn condition_levels(
     table: &TypedTable,
@@ -1392,6 +1535,13 @@ pub fn profile_surprises(
             }
         }
     }
+    // A high cluster that a power-law tail expects is the tail, not
+    // contamination (issue #544).
+    for f in global_findings.iter_mut() {
+        if let Some(tail) = tail_restatement(table, f) {
+            *f = tail;
+        }
+    }
     global_findings.sort_by(|a, b| b.interestingness.total_cmp(&a.interestingness));
     let mut findings = global_findings;
     findings.append(&mut subset_findings);
@@ -2035,5 +2185,23 @@ mod tests {
         let weak = log10_binomial_tail(200, 110, 0.5);
         assert!(strong < -50.0, "strong tail {strong}");
         assert!(weak > -5.0, "weak tail {weak}");
+    }
+}
+
+#[cfg(test)]
+mod cluster_bar_tests {
+    use super::cluster_probability;
+
+    #[test]
+    fn the_bar_counts_the_cluster_not_only_its_edge() {
+        // The issue's own cluster: two values where the fitted tail
+        // expects about 1.89 is an ordinary draw.
+        assert!(cluster_probability(2, 1.89) > 0.5);
+        // One value where 0.085 are expected passes at 0.05, as the
+        // edge-only bar did.
+        assert!(cluster_probability(1, 0.085) > 0.05);
+        // Three values there do not: about 1 in 10,000.
+        let p = cluster_probability(3, 0.085);
+        assert!(p < 2e-4 && p > 5e-5, "{p}");
     }
 }
