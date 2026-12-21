@@ -27,9 +27,9 @@ Coverage records accepted and refused declarations.
 pass checks `order_by`, `no_gaps`, `cadence`, `hierarchies` (finest
 first), and `dimensions`/`measures`. `time`, `ordered_axis`, and
 `level_order` select order. `exclude_columns` drops fields.
-`contrast` (column and value, or a boolean column) compares a
-subset with the rest. `weights` lists measures for hotspots and
-entity fingerprints.
+`contrast` (`"flag"` or `["col", value]`) compares a subset with
+the rest. `weights` lists measures for hotspots and entity
+fingerprints.
 
 Hint keys: `time`, `ordered_axis`, `level_order`, `order_by`, `no_gaps`, `cadence`, `dimensions`, `measures`, `weights`, `roles`, `hierarchies`, `exclude_columns`, `labels`, `contrast`, `gloss`, `units`, `event`, `entity`, `trajectory_entities`, `trajectory_aggregation`, `recorded_after`, `purpose`, `questions`.
 
