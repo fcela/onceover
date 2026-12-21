@@ -462,6 +462,18 @@
    "scope": "adventureworks",
    "limit": 25,
    "reason": "Issue #549: the fan-spread statement moves the last report slots, and on adventureworks they hold one of two equal rollups of currency_rate_id onto a date column (order_date or modified_date). Which one is demoted as scaffolding depends on which native date column becomes the time axis, and that is the first one in table order, so the reversed table keeps the other. The axis rule is the cause; this entry goes once the axis no longer depends on column position."
+  },
+  {
+   "metric": "invariance.reverse",
+   "scope": "total",
+   "limit": 49,
+   "reason": "Issue #549: the adventureworks entry above (+2, the time-axis rule); no other dataset's reverse-order count moves. This entry goes once the axis no longer depends on column position."
+  },
+  {
+   "metric": "invariance.total",
+   "scope": "total",
+   "limit": 100,
+   "reason": "Issue #549: the adventureworks entry above (+2) and absenteeism-at-work row_shuffle 2 -> 6, where the fan-spread statement moves the last report slots and row order moves which statements fill them; the row_shuffle total stays under its existing ceiling. The adventureworks part goes once the axis no longer depends on column position."
   }
  ]
 }
