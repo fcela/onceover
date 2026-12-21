@@ -783,7 +783,11 @@ distance 0.03 of an exponential and uncorrelated, the pair is
 stated only when a column name contains elapsed, residual,
 remaining, since, until, left or so_far. The statement (type
 `statistical`, form `in_progress_spells`) gives both medians, the
-mean of the sum and the length-weighted (harmonic) mean.
+mean of the sum and the length-weighted (harmonic) mean. It says
+which column is the time spent only when the names say so
+(elapsed, since, so_far or spent against residual, remaining,
+until, left or to_go): the two parts have the same distribution,
+so the data cannot tell them apart.
 
 Each screen Benjamini–Hochberg-corrects over the pairs it tested
 in the run (for the numeric screen under a pair cap, the tested

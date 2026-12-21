@@ -188,6 +188,31 @@ fn names_suggest(a: &str, b: &str) -> bool {
     hit(a) || hit(b)
 }
 
+/// Name parts that mark the time already spent, and the time to come.
+const SPENT_HINTS: [&str; 4] = ["elapsed", "since", "so_far", "spent"];
+const TO_COME_HINTS: [&str; 5] = ["residual", "remaining", "until", "left", "to_go"];
+
+/// Which column is the time spent, when the names say so and agree:
+/// `Some(true)` for the first, `Some(false)` for the second. The data
+/// cannot tell: the two parts have the same distribution by design.
+fn spent_first(a: &str, b: &str) -> Option<bool> {
+    let has = |s: &str, hints: &[&str]| {
+        let l = s.to_lowercase();
+        hints.iter().any(|h| l.contains(h))
+    };
+    let a_spent = has(a, &SPENT_HINTS) && !has(a, &TO_COME_HINTS);
+    let b_spent = has(b, &SPENT_HINTS) && !has(b, &TO_COME_HINTS);
+    let a_come = has(a, &TO_COME_HINTS) && !has(a, &SPENT_HINTS);
+    let b_come = has(b, &TO_COME_HINTS) && !has(b, &SPENT_HINTS);
+    if (a_spent || b_come) && !(b_spent || a_come) {
+        Some(true)
+    } else if (b_spent || a_come) && !(a_spent || b_come) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 fn median(v: &[f64]) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.total_cmp(b));
@@ -295,8 +320,15 @@ pub fn prevalent_spells(table: &TypedTable, excluded: &[usize]) -> (Vec<Finding>
             let harmonic = positive.len() as f64 / positive.iter().map(|t| 1.0 / t).sum::<f64>();
             let (an, bn) = (&table.names[ai], &table.names[bi]);
             let f = crate::fmt_float;
+            // Roles come from the names; with no names to go by the
+            // claim does not say which column is which.
+            let roles = match spent_first(an, bn) {
+                Some(true) => format!("{an} looks like the time already spent and {bn} the time still to come"),
+                Some(false) => format!("{bn} looks like the time already spent and {an} the time still to come"),
+                None => format!("{an} and {bn} look like the time already spent and the time still to come (the data cannot say which is which)"),
+            };
             let claim = format!(
-                "{an} and {bn} look like the time already spent and the time still to come in spells observed while under way: their distributions match (medians {} and {}), and {an}'s share of their sum is spread evenly from 0 to 1. Spells caught under way over-represent long ones, so the mean of the sum ({}) overstates the typical spell; weighting each row by 1/({an} + {bn}) gives {}, the mean of spells as they start",
+                "{roles} in spells observed while under way: their distributions match (medians {} and {}), and {an}'s share of their sum is spread evenly from 0 to 1, whatever the sum. Spells caught under way over-represent long ones, so the mean of the sum ({}) overstates the typical spell; weighting each row by 1/({an} + {bn}) gives {}, the mean of spells as they start",
                 f(median(&a)),
                 f(median(&b)),
                 f(tm),

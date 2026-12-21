@@ -50,3 +50,24 @@ def test_independent_skewed_columns_and_fixed_splits_are_not_stated():
     for a, b in pairs:
         _, hits = _hits(pl.DataFrame({"a": np.round(a, 3), "b": np.round(b, 3)}))
         assert hits == []
+
+
+def _spells(seed=20261220, n=4000):
+    rng = np.random.default_rng(seed)
+    length = np.exp(rng.normal(np.log(6) + 0.64, 0.8, n))
+    u = rng.uniform(size=n)
+    return np.round(u * length, 3), np.round((1 - u) * length, 3)
+
+
+def test_roles_follow_the_names_not_the_column_order():
+    spent, to_come = _spells()
+    df = pl.DataFrame({"months_remaining": to_come, "months_elapsed": spent})
+    _, (f,) = _hits(df)
+    assert "months_elapsed looks like the time already spent" in f["claim"]
+    assert "months_remaining the time still to come" in f["claim"]
+
+
+def test_without_names_the_roles_are_not_assigned():
+    a, b = _spells()
+    _, (f,) = _hits(pl.DataFrame({"a": a, "b": b}))
+    assert "the data cannot say which is which" in f["claim"]
