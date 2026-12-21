@@ -40,3 +40,32 @@ def test_light_tails_state_none():
     for v in (rng.normal(100, 15, 5000), rng.exponential(10, 5000), rng.gamma(2, 10, 5000)):
         rep = onceover.profile(pl.DataFrame({"y": v}), target="y")
         assert "power law" not in rep.to_json()
+
+
+def test_planted_cluster_on_a_heavy_tail_stays_a_cluster():
+    df = _losses()
+    loss = df["loss"].to_numpy().copy()
+    # Three distinct values far beyond the column's own largest
+    # (16,697): the tail fitted without them expects about 0.02 values
+    # there, so they stay an extreme-value statement.
+    loss[:3] = [60000.0, 61000.0, 62500.0]
+    fs = _findings(onceover.profile(pl.DataFrame({"loss": loss})))
+    assert not [f for f in fs if f["evidence"][0]["metrics"].get("kind") == "power_law_tail"]
+    cluster = [f for f in fs if "isolated high cluster of 3 values" in f["claim"]]
+    assert cluster, [f["claim"] for f in fs]
+
+
+def test_tail_statement_names_the_floor():
+    fs = _findings(onceover.profile(_losses()))
+    (tail,) = [f for f in fs if f["evidence"][0]["metrics"].get("kind") == "power_law_tail"]
+    m = tail["evidence"][0]["metrics"]
+    assert 50 <= m["lower_bound"] < 50.1
+    assert "lower bound" in tail["claim"]
+    assert m["cluster_size"] == 2 and m["cluster_probability"] > 0.05
+
+
+def test_lognormal_tail_names_no_floor():
+    rng = np.random.default_rng(5)
+    fs = _findings(onceover.profile(pl.DataFrame({"y": rng.lognormal(0, 1.5, 20000)})))
+    for f in fs:
+        assert "lower_bound" not in f["evidence"][0]["metrics"]

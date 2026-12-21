@@ -746,14 +746,27 @@ upper tail, leaving out the statement's own rows, with the Hill
 estimator over the top 1%, 2.5% and 5% of
 its positive values (at least 500 positive values, at least 20 order
 statistics each). When the 2.5% estimate is at most 2.5, the three
-estimates agree within a ratio of 1.3, and the fitted tail expects
-at least 0.05 values at or beyond the statement's innermost extreme,
-the statement is replaced by a `value_concentration` statement
-(algorithm `hill_tail_index`) that the column's upper tail is as
-heavy as a power law, with the index, its range over the three
-shares, and, below or near an index of 2, that a power law there has
-no finite variance. A cluster the fitted tail makes improbable stays
-an extreme-value statement.
+estimates agree within a ratio of 1.3, and the statement's cluster is
+a plausible draw from the fitted tail, the statement is replaced by a
+`value_concentration` statement (algorithm `hill_tail_index`) that
+the column's upper tail is as heavy as a power law, with the index,
+its range over the three shares, and, below or near an index of 2,
+that a power law there has no finite variance. The cluster is a
+plausible draw when a Poisson count with the fitted tail's expected
+number of values at or beyond the cluster's innermost extreme reaches
+the cluster's size with probability at least 0.05
+(`cluster_probability` in the evidence). Two values against an
+expectation of about 2 qualify; three values against an expectation
+of 0.1 do not, and stay an extreme-value statement. When the values
+pile up against the column's minimum (the lowest tenth of the bottom
+decile's range holds at least 5% of the decile's values, or a tenth
+of all values sit at the minimum), the statement also names the
+minimum as a lower bound (`lower_bound` in the evidence).
+
+The tail statement comes from the outlier scan, so a column gets one
+only when the scan finds a whole-column cluster to restate, or when
+it is the declared target. A declared purpose names no column, so a
+purpose without a target does not add tail statements of its own.
 
 The outcome account of a numeric target adds the same sentence when
 the target's tail passes the first two conditions, with
