@@ -835,15 +835,15 @@ fn spells_statement(
     let (m_all, sd_all) = stats(y);
     let (m_recent, sd_recent) = stats(&y[n - w..]);
     let once = if removed.is_empty() {
-        String::new()
+        "with ".to_string()
     } else {
-        format!("its {removed} removed and ")
+        format!("once its {removed} removed and ")
     };
     Some(series_statement(
         name,
         "spells",
         format!(
-            "{name} alternates between calmer and more variable spells along {}: with {once}its step-to-step persistence ({phi:.2}) taken out, a large deviation tends to follow a large one (lag-1 rank autocorrelation of the deviations' sizes {r:.2}, z {z:.1}), so one standard deviation misdescribes the series; its last {w} steps average {} with a standard deviation of {}, against {} and {} over all {n}",
+            "{name} alternates between calmer and more variable spells along {}: {once}its step-to-step persistence ({phi:.2}) taken out, a large deviation tends to follow a large one (lag-1 rank autocorrelation of the deviations' sizes {r:.2}, z {z:.1}), so one standard deviation misdescribes the series; its last {w} steps average {} with a standard deviation of {}, against {} and {} over all {n}",
             input.axis_name,
             crate::fmt_float(m_recent),
             crate::fmt_float(sd_recent),
