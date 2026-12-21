@@ -189,6 +189,7 @@ upgrades a statement to an exact constraint.
 | `first_activity` | `first_activity` | Entities first become active on the measure after their first observed period. |
 | `per_period_top_share` | `concentration_over_time` | The share of the measure held by the top entities in each period. |
 | `entity_total_tail` | `outlier_entity` | The entity's total of the measure sits in the tail of the entity totals. |
+| `in_progress_spells` | `statistical` | Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way. |
 | `nominal_pair` | `statistical` | The association of two categorical columns. |
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
@@ -736,6 +737,46 @@ states how many rows, pairs and candidate rules the pass examined.
 See the [methodology chapter](book/methodology/partition_scagnostics.ipynb)
 for the scoring and assumptions.
 
+### Heavy upper tails
+
+The outlier scan reports its largest values when they sit far beyond
+the bulk, as candidates for an entry or unit error. A loss column
+drawn from a power law with tail index 1.8 has such values in every
+sample, and they are the observations a reserve depends on. For each
+whole-column high-side extreme statement, the scan fits the column's
+upper tail, leaving out the statement's own rows, with the Hill
+estimator over the top 1%, 2.5% and 5% of
+its positive values (at least 500 positive values, at least 20 order
+statistics each). When the 2.5% estimate is at most 2.5, the three
+estimates agree within a ratio of 1.3, and the statement's cluster is
+a plausible draw from the fitted tail, the statement is replaced by a
+`value_concentration` statement (algorithm `hill_tail_index`) that
+the column's upper tail is as heavy as a power law, with the index,
+its range over the three shares, and, below or near an index of 2,
+that a power law there has no finite variance. The cluster is a
+plausible draw when a Poisson count with the fitted tail's expected
+number of values at or beyond the cluster's innermost extreme reaches
+the cluster's size with probability at least 0.05
+(`cluster_probability` in the evidence). Two values against an
+expectation of about 2 qualify; three values against an expectation
+of 0.1 do not, and stay an extreme-value statement. When the values
+pile up against the column's minimum (the lowest tenth of the bottom
+decile's range holds at least 5% of the decile's values, or a tenth
+of all values sit at the minimum), the statement also names the
+minimum as a lower bound (`lower_bound` in the evidence).
+
+The tail statement comes from the outlier scan, so a column gets one
+only when the scan finds a whole-column cluster to restate, or when
+it is the declared target. A declared purpose names no column, so a
+purpose without a target does not add tail statements of its own.
+
+The outcome account of a numeric target adds the same sentence when
+the target's tail passes the first two conditions, with
+`tail_index` and `tail_index_by_share` in its evidence. A lognormal
+with a large spread can pass in a sample of a few thousand values;
+the statement says the tail is as heavy as a power law, not that it
+is one.
+
 ### Tested associations
 
 Association statements (`associations` category, type `statistical`)
@@ -755,6 +796,38 @@ are tested, not bar-filtered. Three screens test pairs:
 - mixed pairs (a nominal column against a numeric column, same
   screen): a one-way F-test of the numeric column across the
   nominal column's levels, effect the correlation ratio η.
+
+A pair of non-negative columns can be the time already spent and
+the time still to come in spells sampled while under way (an
+unemployment spell or a hospital stay in progress on a survey
+date). The sampling date falls at a uniform point inside each
+spell, so the two columns share a distribution, the first one's
+share of their sum is uniform on [0, 1], and that share is
+unrelated to the sum. Long spells are more likely to be under way,
+so the mean of the sum overstates the typical spell; weighting
+each row by the inverse of the sum recovers the mean of spells as
+they start. The order-constraint pass, which screens pairs on a
+comparable scale, also checks each pair of non-negative numeric
+columns with at least 50 distinct values and 200 complete rows: a
+two-sample Kolmogorov–Smirnov test must find the distributions
+alike (D at most 0.05, p at least 0.01), a one-sample test must
+find the share uniform (D at most 0.04, p at least 0.01), the
+rank correlation between the share's distance from one half and
+the sum must be at most 0.1 (or 3/√n), and the sum's coefficient
+of variation at least 0.2. Two independent lognormal columns can
+give a near-uniform share, but there a large sum comes from one
+large part, which the last-but-one test catches. Two independent
+exponential columns give exactly the same signature as spells of
+gamma-distributed length, so when both columns are within
+distance 0.03 of an exponential and uncorrelated, the pair is
+stated only when a column name contains elapsed, residual,
+remaining, since, until, left or so_far. The statement (type
+`statistical`, form `in_progress_spells`) gives both medians, the
+mean of the sum and the length-weighted (harmonic) mean. It says
+which column is the time spent only when the names say so
+(elapsed, since, so_far or spent against residual, remaining,
+until, left or to_go): the two parts have the same distribution,
+so the data cannot tell them apart.
 
 Each screen Benjamini–Hochberg-corrects over the pairs it tested
 in the run (for the numeric screen under a pair cap, the tested
@@ -972,6 +1045,34 @@ how many contrasts cleared the bars. The group-defining column
 is never contrasted, and a run that declares no contrast is
 unchanged: the contrast adds findings only when requested, and
 requesting one does not change any other finding.
+
+A declared contrast can be near zero in the pooled table and
+large inside one level of another column: a treatment that works
+in one region and nowhere else. The pooled comparison averages
+that away, so the contrast also checks whether the group-minus-
+rest difference varies by level (`kind` `interaction` in the
+evidence). The measure is the target when it is numeric, and
+otherwise every numeric column with more than 10 distinct
+values. The grouping columns are the other columns with 3 to 64
+levels, read exactly: a string, or a number's exact value, so two
+numeric levels that differ below six decimals stay two levels, and
+the level is shown in its shortest exact form. At most 256
+measure-by-grouping pairs are scanned, measures in column order;
+when there are more, the coverage entry says how many were left out
+and their levels are not tested. For each level, the difference inside the level is
+compared with the same difference over all the other levels
+together, z on the Welch standard errors of both, and each side
+of both differences needs at least 10 values. The bar is
+Bonferroni over every level tested, at a family alpha of 0.01
+(two-sided normal quantile; 3.66 for 40 levels). At most 3 such
+findings are kept, by |z|. The evidence carries
+`grouping_column`, `level`, `level_difference`,
+`other_difference`, their standard errors, `z`, `bar` and
+`levels_tested`; the level is part of the statement's definition, so
+two levels of one grouping column are two statements. The level's
+estimate is descriptive: it is not
+adjusted for other columns, and the coverage entry states how
+many levels, grouping columns and measures were scanned.
 
 ### Per-level contrasts
 
@@ -1637,6 +1738,48 @@ these statements `not_checkable`; the slice definition is
 carried as structured predicates, so the slice itself can be
 recounted on any row set directly.
 
+### Pair slopes along an ordered axis
+
+The association passes pool every row. When the rows are ordered
+along an axis declared with `hints.ordered_axis` or `hints.time` and
+the slope of one column on another reverses part way (+2 before day
+400, -1 after), the pooled slope is a weak +0.6. With such an axis,
+the ordered-axis pass checks the designated numeric target against
+every other numeric column (without a numeric target, the numeric
+pairs that association and dependence statements name). It checks
+at most 64 pairs: those association and dependence statements name
+come first, then the rest by name, and the coverage entry says how
+many candidate pairs were dropped. It sorts each pair's rows along the axis, fits separate
+least-squares lines before and after each split between distinct
+axis values (each side keeps at least 30 rows and a tenth of them,
+at most 20,000 rows by a stride), and keeps the split with the
+largest t for the difference in slopes.
+
+Rows along an ordered axis are usually not independent, and two
+unrelated persistent series (lag-1 autocorrelation about 0.9) give
+slopes whose sampling variance is several times the
+independent-row formula. At the chosen split, the slope variance on
+each side is multiplied by (1 + r_x r_u) / (1 − r_x r_u), where r_x
+is the lag-1 autocorrelation of the other column on that side and
+r_u that of the residuals from that side's line (the product is
+floored at 0 and capped at 0.99), and the t for the slope
+difference is recomputed with these variances.
+
+The split is stated as a `slope_break` statement from the
+`slope_stability` method when that t clears a Bonferroni bar over
+every pair and split scanned (family-wise 0.01) and the two slopes
+differ by at least the larger of them, so the relation reverses or
+fades. The claim gives both slopes, the located range of the break
+(splits within 3.84 residual variances of the best) and the pooled
+slope; the evidence carries the slopes, their inflated standard
+errors, the t statistic with and without the inflation, the two
+sides' autocorrelations and inflation factors, the bar and the
+counts scanned. A level shift in the
+response alone does not fire, since each side has its own
+intercept. Pooled association and dependence statements on the pair
+gain a clause with the two slopes and `slope_along_axis` in their
+evidence.
+
 ## Consolidation and selection
 
 1. Enabled detectors produce candidate statements and evidence.
@@ -1697,11 +1840,16 @@ and 25 to `row_clusters`. The 2026-11-13 selection study
 of one capped report's 100 slots; it also measured `row_clusters` producing 42
 statements on a report whose candidates fit under the cap, which is why
 these two caps bind only under pressure: an uncapped report's membership is
-unchanged. Hygiene statements are admitted last, in score
-order, up to a reserve of 20 of the 100 slots; if the account, structure, and
-shape candidates run out first, the report is shorter than 100 findings
-rather than padded with more hygiene statements. When the candidates fit
-under the cap, none of this binds and selection is the plain score order.
+unchanged. Twenty hygiene statements, in score order, are admitted ahead
+of structure and shape as a reserve, and the remaining hygiene statements
+come last. The rationing decides which statements give way, not how short
+the report is: slots it leaves empty are filled from the statements it
+turned away, in score order and under the standing caps, so a report with
+more candidates than the cap always carries 100 statements. One candidate
+past the cap therefore changes the report by about one statement, as it
+does below the cap; a report does not lose a block of statements because
+one more candidate tipped it over. When the candidates fit under the cap,
+none of this binds and selection is the plain score order.
 A cap is never silent: when one
 binds, coverage gains a `selection` entry with status `capped` stating how
 many statements each cap turned away, and the report's `selection` record

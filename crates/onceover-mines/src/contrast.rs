@@ -61,6 +61,18 @@ const MAX_LEVELS: usize = 64;
 const MAX_LEVELS_REPORTED: usize = 3;
 /// Findings emitted by this pass per profile.
 const MAX_FINDINGS: usize = 10;
+/// Grouping columns scanned for a level-dependent contrast: 3 to this
+/// many distinct values.
+const MAX_INTERACTION_LEVELS: usize = 64;
+/// Measures scanned for a level-dependent contrast, when no target is
+/// designated: numeric columns with more than this many distinct values.
+const MIN_MEASURE_DISTINCT: usize = 10;
+/// Family alpha of the level-dependent scan (Bonferroni over levels).
+const INTERACTION_ALPHA: f64 = 0.01;
+/// Level-dependent statements per profile.
+const MAX_INTERACTIONS: usize = 3;
+/// Measure-by-grouping pairs scanned for a level-dependent contrast.
+const MAX_INTERACTION_PAIRS: usize = 256;
 /// Scale bar: the ratio of the two sides' mean absolute deviations
 /// from their medians, either way.
 const SCALE_RATIO_MIN: f64 = 1.25;
@@ -644,7 +656,11 @@ fn categorical_contrast(ctx: &Ctx, ci: usize) -> Option<(f64, Finding)> {
 
 /// The group-contrast pass. See the module documentation for the
 /// reporting bars.
-pub fn group_contrast(table: &TypedTable, spec: &GroupContrast) -> ContrastOutcome {
+pub fn group_contrast(
+    table: &TypedTable,
+    spec: &GroupContrast,
+    target: Option<&str>,
+) -> ContrastOutcome {
     let Some(gi) = table.names.iter().position(|n| n == &spec.column) else {
         return skip(format!(
             "group column '{}' is not a column of the frame",
@@ -743,10 +759,335 @@ pub fn group_contrast(table: &TypedTable, spec: &GroupContrast) -> ContrastOutco
             "; {not_evaluated} columns not evaluated (date, datetime, unsupported, or over {MAX_LEVELS} distinct values)"
         ));
     }
+    let mut findings = findings;
+    let (interactions, scan) = interaction_scan(&ctx, gi, target);
+    detail.push_str(&scan);
+    findings.extend(interactions);
     ContrastOutcome {
         findings,
         detail,
         skipped: None,
+    }
+}
+
+/// The levels of a grouping column with 3 to [`MAX_INTERACTION_LEVELS`]
+/// distinct values, read exactly (a string, or a number's bits) with
+/// an early exit once the count passes the cap: the labels for
+/// display, in value order, and each row's level index. A number is
+/// shown in its shortest exact form, so two levels that differ below
+/// the usual six-decimal rendering keep distinct labels.
+fn grouping_levels(col: &TypedCol, n: usize) -> Option<(Vec<String>, Vec<Option<usize>>)> {
+    match col {
+        TypedCol::Str { .. } | TypedCol::StrOwned { .. } => {
+            let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+            for r in 0..n {
+                if let Some(v) = col.str_at(r) {
+                    seen.insert(v, 0);
+                    if seen.len() > MAX_INTERACTION_LEVELS {
+                        return None;
+                    }
+                }
+            }
+            if seen.len() < 3 {
+                return None;
+            }
+            for (i, slot) in seen.values_mut().enumerate() {
+                *slot = i;
+            }
+            let labels = seen.keys().map(|k| k.to_string()).collect();
+            let idx = (0..n)
+                .map(|r| col.str_at(r).and_then(|v| seen.get(v).copied()))
+                .collect();
+            Some((labels, idx))
+        }
+        TypedCol::Bool { .. } => None,
+        _ if col.is_numeric() => {
+            // Keyed on the value's bits (with -0 read as 0), so
+            // distinct values are distinct levels however close.
+            let bits = |v: f64| {
+                if v == 0.0 {
+                    0.0f64.to_bits()
+                } else {
+                    v.to_bits()
+                }
+            };
+            let mut seen: BTreeMap<u64, f64> = BTreeMap::new();
+            for r in 0..n {
+                if let Some(v) = col.numeric_at(r).filter(|v| v.is_finite()) {
+                    seen.insert(bits(v), v);
+                    if seen.len() > MAX_INTERACTION_LEVELS {
+                        return None;
+                    }
+                }
+            }
+            if seen.len() < 3 {
+                return None;
+            }
+            let mut values: Vec<f64> = seen.values().copied().collect();
+            values.sort_by(f64::total_cmp);
+            let index: BTreeMap<u64, usize> = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (bits(*v), i))
+                .collect();
+            let labels = values.iter().map(|v| format!("{v}")).collect();
+            let idx = (0..n)
+                .map(|r| {
+                    col.numeric_at(r)
+                        .filter(|v| v.is_finite())
+                        .and_then(|v| index.get(&bits(v)).copied())
+                })
+                .collect();
+            Some((labels, idx))
+        }
+        _ => None,
+    }
+}
+
+struct Moments {
+    n: f64,
+    sum: f64,
+    sq: f64,
+}
+
+impl Moments {
+    fn new() -> Self {
+        Moments {
+            n: 0.0,
+            sum: 0.0,
+            sq: 0.0,
+        }
+    }
+    fn add(&mut self, v: f64) {
+        self.n += 1.0;
+        self.sum += v;
+        self.sq += v * v;
+    }
+    fn minus(&self, o: &Moments) -> Moments {
+        Moments {
+            n: self.n - o.n,
+            sum: self.sum - o.sum,
+            sq: self.sq - o.sq,
+        }
+    }
+    fn mean(&self) -> f64 {
+        self.sum / self.n
+    }
+    /// Squared standard error of the mean.
+    fn se2(&self) -> f64 {
+        let var = ((self.sq - self.sum * self.sum / self.n) / (self.n - 1.0)).max(0.0);
+        var / self.n
+    }
+}
+
+/// The level-dependent contrast scan (issue #501). For each
+/// grouping column with 3 to 64 levels and each measure, the
+/// group-minus-rest difference inside a level is set against the
+/// same difference over all other levels together, z on the Welch
+/// standard errors. The bar is Bonferroni over every level tested
+/// at a family alpha of 0.01. Returns the findings and the
+/// coverage clause.
+fn interaction_scan(ctx: &Ctx, gi: usize, target: Option<&str>) -> (Vec<Finding>, String) {
+    let table = ctx.table;
+    let n = table.n;
+    let measures: Vec<usize> = match target.and_then(|t| table.names.iter().position(|x| x == t)) {
+        Some(ti) if ti != gi && table.cols[ti].is_numeric() => vec![ti],
+        _ => (0..table.cols.len())
+            .filter(|&c| c != gi && table.cols[c].is_numeric())
+            .filter(|&c| {
+                let mut seen = std::collections::BTreeSet::new();
+                for r in 0..n {
+                    if let Some(v) = table.cols[c].numeric_at(r) {
+                        seen.insert(v.to_bits());
+                        if seen.len() > MIN_MEASURE_DISTINCT {
+                            return true;
+                        }
+                    }
+                }
+                false
+            })
+            .collect(),
+    };
+    // Grouping columns and their per-row level index.
+    let mut groupings: Vec<(usize, Vec<String>, Vec<Option<usize>>)> = Vec::new();
+    for (c, col) in table.cols.iter().enumerate() {
+        if c == gi {
+            continue;
+        }
+        if let Some((labels, idx)) = grouping_levels(col, n) {
+            groupings.push((c, labels, idx));
+        }
+    }
+    // The scan reads every row once per measure-by-grouping pair, so
+    // a wide frame is bounded: at most MAX_INTERACTION_PAIRS pairs,
+    // measures in column order (the target alone when there is one),
+    // and the coverage clause says how many were left out.
+    let all_pairs: Vec<(usize, usize)> = measures
+        .iter()
+        .flat_map(|&m| {
+            groupings
+                .iter()
+                .enumerate()
+                .filter(move |(_, g)| g.0 != m)
+                .map(move |(gk, _)| (m, gk))
+        })
+        .collect();
+    let candidate_pairs = all_pairs.len();
+    let scanned_pairs: Vec<(usize, usize)> =
+        all_pairs.into_iter().take(MAX_INTERACTION_PAIRS).collect();
+    // (grouping, measure, level, level diff, level se2, other diff, other se2, n_g, n_r)
+    type Cell = (usize, usize, usize, f64, f64, f64, f64, usize, usize);
+    let mut cells: Vec<Cell> = Vec::new();
+    for &(m, gk) in &scanned_pairs {
+        {
+            let (gc, labels, idx) = &groupings[gk];
+            let k = labels.len();
+            let mut per: Vec<(Moments, Moments)> =
+                (0..k).map(|_| (Moments::new(), Moments::new())).collect();
+            let (mut all_g, mut all_r) = (Moments::new(), Moments::new());
+            // Sums are taken about a reference value, so the variance
+            // from raw sums does not cancel on large magnitudes.
+            let shift = (0..n)
+                .filter_map(|r| table.cols[m].numeric_at(r))
+                .find(|v| v.is_finite())
+                .unwrap_or(0.0);
+            for (r, &level) in idx.iter().enumerate() {
+                let (Some(member), Some(level), Some(v)) =
+                    (ctx.member[r], level, table.cols[m].numeric_at(r))
+                else {
+                    continue;
+                };
+                if !v.is_finite() {
+                    continue;
+                }
+                let v = v - shift;
+                if member {
+                    per[level].0.add(v);
+                    all_g.add(v);
+                } else {
+                    per[level].1.add(v);
+                    all_r.add(v);
+                }
+            }
+            for (level, (g, rest)) in per.iter().enumerate() {
+                let (og, or) = (all_g.minus(g), all_r.minus(rest));
+                if g.n < MIN_SIDE_VALUES as f64
+                    || rest.n < MIN_SIDE_VALUES as f64
+                    || og.n < MIN_SIDE_VALUES as f64
+                    || or.n < MIN_SIDE_VALUES as f64
+                {
+                    continue;
+                }
+                cells.push((
+                    *gc,
+                    m,
+                    level,
+                    g.mean() - rest.mean(),
+                    g.se2() + rest.se2(),
+                    og.mean() - or.mean(),
+                    og.se2() + or.se2(),
+                    g.n as usize,
+                    rest.n as usize,
+                ));
+            }
+        }
+    }
+    let family = cells.len().max(1) as f64;
+    // Two-sided Bonferroni bar on the normal z.
+    let bar = crate::hotspots::inv_normal_cdf(1.0 - INTERACTION_ALPHA / (2.0 * family));
+    let mut hits: Vec<(f64, Finding)> = Vec::new();
+    for &(gc, m, level, d, se2, d_o, se2_o, n_g, n_r) in &cells {
+        let se_diff = (se2 + se2_o).sqrt();
+        if se_diff <= 0.0 {
+            continue;
+        }
+        let z = (d - d_o) / se_diff;
+        if z.abs() < bar {
+            continue;
+        }
+        let labels = &groupings.iter().find(|g| g.0 == gc).unwrap().1;
+        let levels = labels.len();
+        let (gname, mname) = (&table.names[gc], &table.names[m]);
+        let claim = format!(
+            "the difference in {mname} between the group ({}) and the rest varies by {gname}: {gname} = {} {} (standard error {}; {} group against {} other rows) against {} over the other {} levels together — z {:.1} for the gap, bar {:.2} over {} levels tested",
+            ctx.group_def,
+            labels[level],
+            fmt_signed(d),
+            crate::fmt_float(se2.sqrt()),
+            n_g,
+            n_r,
+            fmt_signed(d_o),
+            levels - 1,
+            z,
+            bar,
+            cells.len(),
+        );
+        let mut metrics = ctx.base_metrics(mname, "interaction");
+        metrics.insert("grouping_column".into(), json!(gname));
+        metrics.insert("level".into(), json!(labels[level]));
+        metrics.insert("level_difference".into(), json!(d));
+        metrics.insert("level_se".into(), json!(se2.sqrt()));
+        metrics.insert("other_difference".into(), json!(d_o));
+        metrics.insert("other_se".into(), json!(se2_o.sqrt()));
+        metrics.insert("z".into(), json!(z));
+        metrics.insert("bar".into(), json!(bar));
+        metrics.insert("levels_tested".into(), json!(cells.len()));
+        metrics.insert("level_group_n".into(), json!(n_g));
+        metrics.insert("level_rest_n".into(), json!(n_r));
+        let finding = Finding::new(
+            Pattern::GroupContrast,
+            BTreeMap::from([(
+                "columns".into(),
+                json!([ctx.group_col, gname.as_str(), mname.as_str()]),
+            )]),
+            claim,
+            EvidenceBasis::Measured,
+            (0.6 + 0.03 * z.abs()).min(0.9),
+            metrics,
+            Some(format!(
+                "the declared contrast ({}) is not uniform across {gname}: it is concentrated in, or reversed at, this level. The pooled contrast averages over it; the level's estimate is descriptive and unadjusted for other columns, and the bar prices the {} levels scanned",
+                ctx.group_def,
+                cells.len()
+            )),
+            Method::new(
+                "group_contrast",
+                "level_interaction_scan",
+                "group-minus-rest difference within each level against the other levels, Bonferroni over levels (onceover v0.1)",
+            ),
+        );
+        hits.push((z.abs(), finding));
+    }
+    hits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.claim.cmp(&b.1.claim)));
+    let found = hits.len();
+    hits.truncate(MAX_INTERACTIONS);
+    let clause = if cells.is_empty() {
+        "; the contrast's variation by level was not scanned: no grouping column with 3 to 64 levels and a numeric measure has 10 values on each side in a level".to_string()
+    } else {
+        let bound = if candidate_pairs > scanned_pairs.len() {
+            format!(
+                "; {} of {candidate_pairs} measure-by-grouping pairs scanned (bound {MAX_INTERACTION_PAIRS}, measures in column order), so the levels of the rest were not tested",
+                scanned_pairs.len()
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "; variation of the contrast by level: {} levels tested over {} grouping columns and {} measures, bar |z| >= {:.2} (Bonferroni, family alpha {INTERACTION_ALPHA}), {found} cleared, {} reported (cap {MAX_INTERACTIONS}){bound}",
+            cells.len(),
+            groupings.len(),
+            measures.len(),
+            bar,
+            hits.len(),
+        )
+    };
+    (hits.into_iter().map(|(_, f)| f).collect(), clause)
+}
+
+fn fmt_signed(v: f64) -> String {
+    if v >= 0.0 {
+        format!("+{}", crate::fmt_float(v))
+    } else {
+        crate::fmt_float(v)
     }
 }
 
@@ -807,7 +1148,7 @@ mod tests {
     fn planted_difference_fires_with_direction_and_size() {
         let df = planted();
         let table = extract(&df);
-        let out = group_contrast(&table, &spec("region", Some(json!("north"))));
+        let out = group_contrast(&table, &spec("region", Some(json!("north"))), None);
         assert!(out.skipped.is_none(), "{:?}", out.skipped);
         let types: Vec<_> = out
             .findings
@@ -842,11 +1183,11 @@ mod tests {
     fn missing_and_degenerate_groups_skip_with_reasons() {
         let df = planted();
         let table = extract(&df);
-        let out = group_contrast(&table, &spec("nope", Some(json!("x"))));
+        let out = group_contrast(&table, &spec("nope", Some(json!("x"))), None);
         assert!(out.skipped.unwrap().contains("not a column"));
-        let out = group_contrast(&table, &spec("region", Some(json!("arctic"))));
+        let out = group_contrast(&table, &spec("region", Some(json!("arctic"))), None);
         assert!(out.skipped.unwrap().contains("names no rows"));
-        let out = group_contrast(&table, &spec("region", None));
+        let out = group_contrast(&table, &spec("region", None), None);
         assert!(out.skipped.unwrap().contains("needs a value"));
     }
 
@@ -858,7 +1199,7 @@ mod tests {
             .collect();
         let df = df! { "flag" => flag, "score" => score }.unwrap();
         let table = extract(&df);
-        let out = group_contrast(&table, &spec("flag", None));
+        let out = group_contrast(&table, &spec("flag", None), None);
         assert!(out.skipped.is_none(), "{:?}", out.skipped);
         assert_eq!(out.findings.len(), 1);
         assert!(out.findings[0].claim.contains("score averages"));
