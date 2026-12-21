@@ -3,6 +3,11 @@ name: Docs
 on:
   push:
     branches: [main]
+  # Build (but never deploy) on pull requests: the book executes
+  # against the built package, so a detector change that breaks a
+  # page is caught before merge instead of stopping the published
+  # book from updating after it.
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -11,7 +16,9 @@ permissions:
   id-token: write
 
 concurrency:
-  group: github-pages
+  # A pull-request build must not cancel a main deploy build, and
+  # superseded pull-request builds cancel each other.
+  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.event.pull_request.number) || 'github-pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -49,12 +56,14 @@ jobs:
           test -f _build/html/index.html
           grep -q 'href="/onceover/' _build/html/index.html
       - name: Upload site artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/book/_build/html
 
   deploy:
     name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
     environment:
