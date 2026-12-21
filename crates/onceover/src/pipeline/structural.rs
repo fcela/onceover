@@ -1142,7 +1142,20 @@ fn run_expectations_and_contrasts(
             axis_derived: &axis_derived,
         };
         let out = onceover_mines::profile_level_contrasts(table, &input);
-        state.stamp("level_contrasts", PassInfo::ran(out.detail));
+        // A change inside every level of a grouping that the pooled
+        // target does not show, as when a stage cut moves between two
+        // eras (issue #561).
+        let mut detail = out.detail;
+        if let Some(target) = state.cfg.target.clone() {
+            let (f, clause) = onceover_mines::reclassification::reclassification(
+                table,
+                &target,
+                grouping_excluded,
+            );
+            detail.push_str(&format!("; {clause}"));
+            state.findings.extend(f);
+        }
+        state.stamp("level_contrasts", PassInfo::ran(detail));
         state.findings.extend(out.findings);
     }
 }

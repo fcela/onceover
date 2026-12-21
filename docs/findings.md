@@ -193,6 +193,7 @@ upgrades a statement to an exact constraint.
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
 | `reversal` | `conditioned_association` | The pooled association reverses direction within every usable level of the stratifier. |
+| `composition` | `conditioned_association` | A two-level column moves the numeric target the same way inside every compared level of a grouping while the pooled difference is at most half as large, because the grouping's levels hold different shares of rows in the two groups. |
 | `vanishing` | `conditioned_association` | The pooled association is absent within the stratifier's levels. |
 | `within_entity` | `conditioned_association` | The pooled association against the association within the levels of a key column (deviations from each level's mean): reversed, or mostly between levels. |
 <!-- /generated:forms -->
@@ -1032,6 +1033,36 @@ primary level's own statement carries the fact. A grouping with exactly two leve
 once, keeping the larger effect — the two levels are each
 other's rest, so a second statement would be the first one
 mirrored.
+
+With a numeric target, the pass also compares each two-level
+column's difference in the target inside every level of each
+other categorical column (2 to 8 levels) with the difference over
+the whole table. When the rows that count as each level change
+between the two groups, as when a stage cut on a severity score
+moves between two eras, the target can rise inside every level
+while the pooled target stays flat: rows near the cut move from
+the better level to the worse one and raise the average of both.
+The statement (type `conditioned_association`, form
+`composition`) is made when every level with at least 10 rows on
+each side (together at least 80% of the rows) moves the same way,
+the inverse-variance pooled within-level difference is at least 4
+standard errors and 0.2 target standard deviations from zero, the
+pooled-table difference is at most half of it, and a level's
+share moves by at least 0.10 between the groups (chi-square p at
+most 1e-6). It gives both pooled means, each level's difference
+and the level share that moved. For a two-level grouping, a
+numeric column that one cut separates at 98% accuracy inside each
+group is reported with the cut in each group and the accuracy it
+reaches. The claim reads the change as rows moving across the cut
+only when the cut moves by at least a quarter of that column's
+standard deviation; otherwise it says only that the differences
+inside the levels mix the change between the groups with the shift
+in which rows each level holds. "Every level" is said only when
+every level was compared; otherwise the claim names how many levels
+had at least 10 rows on each side and lists only those. The
+evidence carries the cells, the shares and the cut under `levels`
+and `cut`. The pass checks at
+most 200 column pairs.
 
 Calendar parts of the frame's date axis enter the same scan
 as derived groupings: day of week, month of year, and hour of
