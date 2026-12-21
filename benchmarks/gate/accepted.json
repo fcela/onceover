@@ -28,8 +28,8 @@
   {
    "metric": "redundancy.finding_permille_target",
    "scope": "metro-interstate-traffic",
-   "limit": 832,
-   "reason": "Issue #310: same composition change as bank-marketing; 846 -> 832 (1.7%), total rose. Record: docs/benchmarks/2026-11-17-pointed-mode.md."
+   "limit": 829,
+   "reason": "Issue #310: same composition change as bank-marketing; 846 -> 832 (1.7%), total rose. Record: docs/benchmarks/2026-11-17-pointed-mode.md. Also: issue #523 shortens the cycle and trend claims; the finding-line share moves 830 -> 829 while the target total rises 9597 -> 9678."
   },
   {
    "metric": "redundancy.finding_permille_target",
@@ -444,6 +444,12 @@
    "scope": "dominant_driver",
    "limit": 860,
    "reason": "Release 0.1.8: calibrated model_failures and outcome statements shift digest finding-char density by 0.8% (870 -> 863), while gate-wide redundancy.finding_permille_target improves 9391 -> 9392."
+  },
+  {
+   "metric": "redundancy.finding_permille_target",
+   "scope": "bike-sharing-hourly",
+   "limit": 869,
+   "reason": "Issue #523: the cycle and trend claims are shortened so the count identity stays in the 4k digest; the finding-line share moves 870 -> 869 while the target total rises 9597 -> 9678."
   }
  ]
 }
