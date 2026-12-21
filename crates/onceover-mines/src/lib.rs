@@ -25,6 +25,7 @@ mod fingerprints_drift;
 mod fingerprints_peers;
 pub mod followup;
 pub mod gbm;
+pub mod group_confounding;
 pub mod hotspots;
 pub mod hstat;
 pub mod ident;

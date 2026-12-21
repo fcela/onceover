@@ -1165,4 +1165,24 @@ fn run_expectations_and_contrasts(
         state.stamp("level_contrasts", PassInfo::ran(detail));
         state.findings.extend(out.findings);
     }
+
+    // A declared contrast mixed with another grouping that shifts the
+    // same measures (issue #563). Runs after both contrast passes so it
+    // can qualify their statements.
+    if state.enabled("group_contrast") && !state.check_deadline("group_contrast") {
+        if let Some(spec) = state.cfg.hints.as_ref().and_then(|h| h.contrast.clone()) {
+            let target = state.cfg.target.clone();
+            let (f, detail) = onceover_mines::group_confounding::group_confounding(
+                table,
+                &spec,
+                target.as_deref(),
+                grouping_excluded,
+                &mut state.findings,
+            );
+            if let Some(info) = state.coverage.get_mut("group_contrast") {
+                info.detail.push_str(&format!("; {detail}"));
+            }
+            state.findings.extend(f);
+        }
+    }
 }

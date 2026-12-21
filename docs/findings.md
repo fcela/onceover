@@ -180,6 +180,7 @@ upgrades a statement to an exact constraint.
 | `location_scale` | `level_contrast` | The level's median and interquartile range of the measure both differ from the rest's. |
 | `constant_multiple` | `level_contrast` | The level's values sit at a near-constant multiple of the rest's distribution. |
 | `across_measures` | `level_contrast` | One level of a grouping sits on the same side of its pooled rest on several measures: stated once, naming each measure with its median shift, the per-measure contrasts in the evidence's measures table. |
+| `mixed_grouping` | `group_contrast` | The declared group is spread unevenly over another categorical column that shifts the contrasted measures: names the column and which measures still differ within its levels. |
 | `profile` | `level_contrast` | Several levels of one grouping differ from their pooled rest on one measure: the measure's profile over the grouping, stated once, with every tested level's median and tests in the evidence's levels table. |
 | `bias` | `model_failure` | The model's residuals in the slice are biased: their mean differs from zero beyond the stated bar. |
 | `accuracy` | `model_failure` | The model's error in the slice exceeds its table-wide error beyond the stated bar. |
@@ -1009,6 +1010,44 @@ entry, and a declaration that cannot name two populations (an
 unknown column, a value of a kind the column cannot hold, an
 empty group, a group covering every assigned row, or fewer than
 10 rows on a side) is likewise a coverage entry, not an error.
+
+A declared group can be spread unevenly over another categorical
+column that shifts the same measures, as when most treated samples
+were run in one batch and most controls in another. The group
+contrast then repeats that column's effect on every measure it
+moves. Once the contrasts below are computed, each categorical
+column with 2 to 8 levels (a numeric column, integer or float,
+counts when it has at most 8 distinct values; the count stops at
+the ninth) whose Cramér's V with the group lies
+between 0.2 and 0.95, at a chi-square p of at most 1e-3, is
+checked: each contrasted numeric measure's group-minus-rest
+difference is recomputed within its levels and pooled with
+inverse-variance weights, over the levels where each side has at
+least 3 rows, which must cover at least half the rows. A
+difference holds when the pooled within-level difference is at
+least 3 standard errors from zero, keeps its sign and keeps at
+least half its size, and reverses when it is at least 3 standard
+errors from zero with the opposite sign. A difference still at
+least 3 standard errors from zero with its sign but under half its
+size is weakened. Below 3 standard errors, it is gone under 2 and
+weakened between 2 and 3, and these two are laid to the column only
+when the column itself shifts the measure once the group difference
+is removed (chi-square p at most 1e-3); a difference no longer clear
+of zero on a measure the column does not move is listed as such, not
+laid to the column. Every measure
+checked appears in exactly one of these groups in the claim. The column that
+removes the most differences is named in a statement (type
+`group_contrast`, form `mixed_grouping`) that gives the group's
+share in its levels and lists the measures that still differ and
+those that do not. The contrast statements on those measures, and
+a level contrast that lists them across measures, are qualified in
+place as unadjusted, with the within-level difference, under
+`adjusted_for`, `adjusted_difference` and `adjusted_se` in the
+evidence. This is the one way declaring a contrast changes
+another finding. In the across-measures level contrast, a median
+shift against a median near zero (below a quarter of the pooled
+interquartile range) is given in pooled interquartile ranges
+rather than as a percentage, which there would run to thousands.
 
 Each other column is compared between the group and the rest in
 the terms its kind supports: numeric columns by their means and
