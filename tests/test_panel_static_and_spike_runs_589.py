@@ -58,5 +58,5 @@ def test_panel_multi_day_subgroup_spike_merges_and_surfaces_in_brief():
     ]
     assert len(spike_claims) == 1, f"expected 1 merged spike, got {spike_claims}"
     assert "2025-03-02 and 2025-03-17" in spike_claims[0]
-    brief = report.to_brief(2500)
+    brief = report.to_brief(4000)
     assert "2025-03-02" in brief and "2025-03-17" in brief

@@ -458,18 +458,11 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
         }
         // A merged temporal excursion (e.g. multi-day subgroup scale break)
         // shares its (axis, column) key with autocorrelation and partition
-        // findings; keep it distinct so it is never folded away (issue #589).
+        // findings; keep it distinct from them while still folding multiple
+        // excursions on the same (axis, column) pair to one digest line
+        // (issue #589).
         if str_field(f, "type") == Some("transient_excursion") {
             key.insert(0, "excursion".to_string());
-            if let Some(start) = f
-                .get("evidence")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(|e| e.get("metrics"))
-                .and_then(|m| str_field(m, "event_start"))
-            {
-                key.push(start.to_string());
-            }
         }
         if let Some(&slot) = by_key.get(&key) {
             let cur = facts[slot].rep;
@@ -551,10 +544,7 @@ fn fact_section(rep: &Value, columns: &BTreeSet<String>, designated: Option<&str
     if is_dirty_key(rep) {
         return "wrong";
     }
-    if matches!(
-        typ,
-        "sentinel_values" | "boundary_mass" | "transient_excursion"
-    ) {
+    if matches!(typ, "sentinel_values" | "boundary_mass") {
         return "wrong";
     }
     if let Some(d) = designated {
