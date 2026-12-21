@@ -2,9 +2,9 @@
 
 ## TL;DR
 
-Latest change `da2ae87` (2026-12-21), Merge pull request #541 from fcela/fix/498-missing-values-differ: compared with `b2061f0`, 0 total metrics better, 0 worse, 5 worse and accepted.
+Latest change `0ad5122` (2026-12-21), Merge pull request #540 from fcela/fix/515-fuzzy-duplicates: compared with `da2ae87`, 2 total metrics better, 0 worse, 0 worse and accepted.
 
-| measure | latest (`da2ae87`) | previous (`b2061f0`) | first recorded (`1618886`) |
+| measure | latest (`0ad5122`) | previous (`da2ae87`) | first recorded (`1618886`) |
 |---|---:|---:|---:|
 | Must-tier reference facts stated in the 4,000-character digest | 15 of 19 (unchanged) | 15 of 19 | 7 of 11 |
 | Must-tier reference facts stated in the 4,000-character digest, target mode | 17 of 19 (unchanged) | 17 of 19 | 7 of 11 |
@@ -16,13 +16,13 @@ Latest change `da2ae87` (2026-12-21), Merge pull request #541 from fcela/fix/498
 | Relationship statements in the 4,000-character digest of shuffled tables (all false by construction) | 4 (unchanged) | 4 | 136 |
 | Statements that fail verification against the data | 0 (unchanged) | 0 | 0 |
 
-Biggest improvements: none.
+Biggest improvements: invariance noise 35 → 34; facts changed by layout 100 → 99
 Biggest regressions: none.
-Accepted regressions: invariance row shuffle 11 → 15 (Issue #374 step 4: the predictive screen's holdout and fold splits are now seeded from each target column's value histogram instead of its position, so reordering or renaming columns no longer changes the models (invariance.reverse 191 -> 87, rename 0 -> 0, total 319 -> 238). Adding a column or shuffling rows still moves the drivers each model names above 5% of gain; the new seeds draw a different realization of that pre-existing instability. Record: docs/benchmarks/2026-11-18-identity-order.md.); facts changed by layout 94 → 100 (Issue #549: the adventureworks entry above (+2) and absenteeism-at-work row_shuffle 2 -> 6, where the fan-spread statement moves the last report slots and row order moves which statements fill them; the row_shuffle total stays under its existing ceiling. The adventureworks part goes once the axis no longer depends on column position.); invariance reverse 47 → 49 (Issue #549: the adventureworks entry above (+2, the time-axis rule); no other dataset's reverse-order count moves. This entry goes once the axis no longer depends on column position.)
+Accepted regressions: none.
 
 Hard lines: none breached — no statement failed or errored in verification, and no must-tier reference fact was lost from the 4,000-character digest.
 
-79 change(s) recorded. Latest: `da2ae87` (2026-12-21), onceover 0.1.15, seeds [0].
+80 change(s) recorded. Latest: `0ad5122` (2026-12-21), onceover 0.1.15, seeds [0].
 
 Each row is one change on main, newest first. A value is followed, in parentheses, by its movement against the change before it, with `better` or `worse` when the metric has a direction. Seconds are compared only between rows produced on the same platform.
 
@@ -40,6 +40,7 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-21 | `0ad5122` | Merge pull request #540 from fcela/fix/515-fuzzy-duplicates | 60 | 15 | 17 | 0 | 4 | 99 (-1, better) | 0 | 0 | 9.009 |
 | 2026-12-21 | `da2ae87` | Merge pull request #541 from fcela/fix/498-missing-values-differ | 60 | 15 | 17 | 0 | 4 | 100 (+6, worse) | 0 | 0 | 10.438 |
 | 2026-12-21 | `b2061f0` | Merge pull request #593 from fcela/fix/589-panel-static-and-spike-runs | 60 | 15 | 17 | 0 | 4 | 94 | 0 | 0 | 8.203 (-4.802, better) |
 | 2026-12-21 | `b601dee` | Merge pull request #594 from fcela/fix/selection-continuity | 60 | 15 | 17 | 0 | 4 | 94 (-14, better) | 0 | 0 | 13.005 (+1.777) |
@@ -120,13 +121,18 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 | 2026-11-15 | `ca275fd` | Merge pull request #323 from fcela/feat/317-gate-history-report | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 13.385 |
 | 2026-11-15 | `1618886` | Merge pull request #320 from fcela/fix/295-agent-token-economy | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 6.859 |
 
-## Latest change: `da2ae87` Merge pull request #541 from fcela/fix/498-missing-values-differ
+## Latest change: `0ad5122` Merge pull request #540 from fcela/fix/515-fuzzy-duplicates
 
-Compared with `b2061f0`: 0 total metrics better, 0 worse, 5 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
+Compared with `da2ae87`: 2 total metrics better, 0 worse, 0 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
 
 ### Better
 
-None.
+| metric | where | before | after | change |
+|---|---|---:|---:|---:|
+| invariance.noise | total | 35 | 34 | -1 |
+| invariance.total | total | 100 | 99 | -1 |
+| invariance.noise | absenteeism-at-work | 8 | 7 | -1 |
+| invariance.total | absenteeism-at-work | 22 | 21 | -1 |
 
 ### Worse
 
@@ -134,41 +140,29 @@ None.
 
 ### Worse and accepted
 
-| metric | where | before | after | change | reason |
-|---|---|---:|---:|---:|---|
-| invariance.reverse | total | 47 | 49 | +2 | Issue #549: the adventureworks entry above (+2, the time-axis rule); no other dataset's reverse-order count moves. This entry goes once the axis no longer depends on column position. |
-| invariance.row_shuffle | total | 11 | 15 | +4 | Issue #374 step 4: the predictive screen's holdout and fold splits are now seeded from each target column's value histogram instead of its position, so reordering or renaming columns no longer changes the models (invariance.reverse 191 -> 87, rename 0 -> 0, total 319 -> 238). Adding a column or shuffling rows still moves the drivers each model names above 5% of gain; the new seeds draw a different realization of that pre-existing instability. Record: docs/benchmarks/2026-11-18-identity-order.md. |
-| invariance.total | total | 94 | 100 | +6 | Issue #549: the adventureworks entry above (+2) and absenteeism-at-work row_shuffle 2 -> 6, where the fan-spread statement moves the last report slots and row order moves which statements fill them; the row_shuffle total stays under its existing ceiling. The adventureworks part goes once the axis no longer depends on column position. |
-| redundancy.finding_permille_default | total | 16457 | 16456 | -1 | Issue #446 step 2: date_gaps joins the default set; its gap statements take report slots (adventureworks is at its 100-statement cap, so the planted customer_id sentinel moves out of the full report) and add short lines to digests. Record: docs/benchmarks/2026-11-18-defaults-framing.md. |
-| redundancy.finding_permille_target | total | 9586 | 9584 | -2 | Issue #374 step 3: as the default-mode entry. Record: docs/benchmarks/2026-11-18-null-bars.md. Also: Issue #374 step 2: same as the default-mode entry. Record: docs/benchmarks/2026-11-18-derived-basis.md. |
-| invariance.reverse | adventureworks | 23 | 25 | +2 | Issue #549: the fan-spread statement moves the last report slots, and on adventureworks they hold one of two equal rollups of currency_rate_id onto a date column (order_date or modified_date). Which one is demoted as scaffolding depends on which native date column becomes the time axis, and that is the first one in table order, so the reversed table keeps the other. The axis rule is the cause; this entry goes once the axis no longer depends on column position. |
-| invariance.row_shuffle | absenteeism-at-work | 2 | 6 | +4 | Issue #374 insight follow-up: with vacuous exact dependencies no longer stated, Adult's report fills to its 100-statement cap with substantive candidates (hotspots, associations), so adding a noise column or shuffling rows moves statements across the cap boundary; driver lists also move with one more predictor. Record: docs/benchmarks/2026-11-18-insight-quality.md. |
-| invariance.total | absenteeism-at-work | 18 | 22 | +4 | Issue #374 step 3: the row_shuffle change above. Record: docs/benchmarks/2026-11-18-null-bars.md. |
-| invariance.total | adventureworks | 23 | 25 | +2 | Issue #549: the fan-spread statement moves the last report slots, and on adventureworks they hold one of two equal rollups of currency_rate_id onto a date column (order_date or modified_date). Which one is demoted as scaffolding depends on which native date column becomes the time axis, and that is the first one in table order, so the reversed table keeps the other. The axis rule is the cause; this entry goes once the axis no longer depends on column position. |
-| redundancy.finding_permille_default | adult-census-income | 891 | 890 | -1 | Issue #374 insight follow-up: predictive claims gain a driver-profile clause and short noise tables lose their false finding lines (weighted_noise keeps none, which the per-mille share scores as 0). Record: docs/benchmarks/2026-11-18-insight-quality.md. |
-| redundancy.finding_permille_target | adult-census-income | 880 | 878 | -2 | Issue #363 on the #374 step-2 base: the screen's larger fitting sample (5,000 to 50,000 rows) shifts which driver-level statements the selection keeps; the finding-line character share moves 880 -> 877. |
+None.
 
 ## Every total metric, last 8 changes
 
 Oldest on the left. A value in a column is followed by its movement against the column before it.
 
-| metric | reading | `1e44f8b` | `c0978f8` | `d84a149` | `f70ec23` | `ca2ce1a` | `b601dee` | `b2061f0` | `da2ae87` |
+| metric | reading | `c0978f8` | `d84a149` | `f70ec23` | `ca2ce1a` | `b601dee` | `b2061f0` | `da2ae87` | `0ad5122` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | planted.planted | information only | 76 | 76 | 76 | 76 | 76 | 76 | 76 | 76 |
 | planted.found_full | higher is better | 61 | 61 | 61 | 61 | 61 | 61 | 61 | 61 |
-| planted.found_4k | higher is better | 59 | 59 | 59 | 60 (+1, better) | 60 | 60 | 60 | 60 |
-| planted.line_sum_4k | information only | 594 | 595 (+1) | 595 | 618 (+23) | 618 | 618 | 618 | 618 |
+| planted.found_4k | higher is better | 59 | 59 | 60 (+1, better) | 60 | 60 | 60 | 60 | 60 |
+| planted.line_sum_4k | information only | 595 (+1) | 595 | 618 (+23) | 618 | 618 | 618 | 618 | 618 |
 | permuted.false_full | lower is better | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
 | permuted.false_4k | lower is better | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | permuted.false_full_target | lower is better | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
 | permuted.false_4k_target | lower is better | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
 | permuted.findings_full | information only | 209 | 209 | 209 | 209 | 209 | 209 | 209 | 209 |
-| invariance.reverse | lower is better | 63 | 63 | 63 | 63 | 63 | 47 (-16, better) | 47 | 49 (+2, worse) |
-| invariance.row_shuffle | lower is better | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 15 (+4, worse) |
+| invariance.reverse | lower is better | 63 | 63 | 63 | 63 | 47 (-16, better) | 47 | 49 (+2, worse) | 49 |
+| invariance.row_shuffle | lower is better | 11 | 11 | 11 | 11 | 11 | 11 | 15 (+4, worse) | 15 |
 | invariance.rename | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| invariance.noise | lower is better | 33 | 33 | 33 | 33 | 33 | 35 (+2, worse) | 35 | 35 |
+| invariance.noise | lower is better | 33 | 33 | 33 | 33 | 35 (+2, worse) | 35 | 35 | 34 (-1, better) |
 | invariance.scale | lower is better | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| invariance.total | lower is better | 108 | 108 | 108 | 108 | 108 | 94 (-14, better) | 94 | 100 (+6, worse) |
+| invariance.total | lower is better | 108 | 108 | 108 | 108 | 94 (-14, better) | 94 | 100 (+6, worse) | 99 (-1, better) |
 | reference.check_failed | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | reference.must_total | information only | 19 | 19 | 19 | 19 | 19 | 19 | 19 | 19 |
 | reference.must_4k_default | higher is better | 15 | 15 | 15 | 15 | 15 | 15 | 15 | 15 |
@@ -192,20 +186,20 @@ Oldest on the left. A value in a column is followed by its movement against the 
 | reference.must_not_8k_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | reference.must_not_full_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | redundancy.repeated_default | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| redundancy.finding_lines_default | information only | 255 | 256 (+1) | 256 | 255 (-1) | 255 | 254 (-1) | 255 (+1) | 256 (+1) |
-| redundancy.finding_permille_default | higher is better | 16411 | 16413 (+2, better) | 16413 | 16412 (-1, worse) | 16412 | 16413 (+1, better) | 16457 (+44, better) | 16456 (-1, worse) |
+| redundancy.finding_lines_default | information only | 256 (+1) | 256 | 255 (-1) | 255 | 254 (-1) | 255 (+1) | 256 (+1) | 256 |
+| redundancy.finding_permille_default | higher is better | 16413 (+2, better) | 16413 | 16412 (-1, worse) | 16412 | 16413 (+1, better) | 16457 (+44, better) | 16456 (-1, worse) | 16456 |
 | redundancy.long_decimals_default | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | redundancy.repeated_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| redundancy.finding_lines_target | information only | 179 | 180 (+1) | 180 | 178 (-2) | 178 | 178 | 177 (-1) | 176 (-1) |
-| redundancy.finding_permille_target | higher is better | 9590 | 9597 (+7, better) | 9597 | 9587 (-10, worse) | 9587 | 9587 | 9586 (-1, worse) | 9584 (-2, worse) |
+| redundancy.finding_lines_target | information only | 180 (+1) | 180 | 178 (-2) | 178 | 178 | 177 (-1) | 176 (-1) | 176 |
+| redundancy.finding_permille_target | higher is better | 9597 (+7, better) | 9597 | 9587 (-10, worse) | 9587 | 9587 | 9586 (-1, worse) | 9584 (-2, worse) | 9584 |
 | redundancy.long_decimals_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.mismatch | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.error | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| truth.ok | information only | 1099 | 1099 | 1099 | 1087 (-12) | 1087 | 1221 (+134) | 1223 (+2) | 1216 (-7) |
-| truth.not_checkable | information only | 1231 | 1231 | 1231 | 1234 (+3) | 1234 | 1266 (+32) | 1254 (-12) | 1257 (+3) |
-| cost.profile_seconds | lower is better | 10.028 | 8.731 (-1.297) | 13.552 (+4.821, worse) | 13.615 (+0.063) | 11.228 (-2.387) | 13.005 (+1.777) | 8.203 (-4.802, better) | 10.438 |
-| cost.json_chars | information only | 3604479 | 3604079 (-400) | 3604079 | 3605799 (+1720) | 3605799 | 3759078 (+153279) | 3745766 (-13312) | 3756203 (+10437) |
-| cost.findings | information only | 1043 | 1043 | 1043 | 1042 (-1) | 1042 | 1118 (+76) | 1108 (-10) | 1110 (+2) |
+| truth.ok | information only | 1099 | 1099 | 1087 (-12) | 1087 | 1221 (+134) | 1223 (+2) | 1216 (-7) | 1216 |
+| truth.not_checkable | information only | 1231 | 1231 | 1234 (+3) | 1234 | 1266 (+32) | 1254 (-12) | 1257 (+3) | 1257 |
+| cost.profile_seconds | lower is better | 8.731 (-1.297) | 13.552 (+4.821, worse) | 13.615 (+0.063) | 11.228 (-2.387) | 13.005 (+1.777) | 8.203 (-4.802, better) | 10.438 | 9.009 |
+| cost.json_chars | information only | 3604079 (-400) | 3604079 | 3605799 (+1720) | 3605799 | 3759078 (+153279) | 3745766 (-13312) | 3756203 (+10437) | 3758782 (+2579) |
+| cost.findings | information only | 1043 | 1043 | 1042 (-1) | 1042 | 1118 (+76) | 1108 (-10) | 1110 (+2) | 1110 |
 | weighted.must_total | information only | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | weighted.must_4k | higher is better | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
 | weighted.must_8k | higher is better | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -214,39 +208,39 @@ Oldest on the left. A value in a column is followed by its movement against the 
 | weighted.should_4k | higher is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | weighted.should_8k | higher is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | weighted.should_full | higher is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| weighted.weighted_findings | information only | 19 | 19 | 19 | 19 | 19 | 20 (+1) | 20 | 20 |
+| weighted.weighted_findings | information only | 19 | 19 | 19 | 19 | 20 (+1) | 20 | 20 | 20 |
 
 ## Latest scorecard per dataset
 
 | dataset | kind | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.457 |
-| bank-marketing | tabular, mixed types | 4 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 1.813 |
-| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.119 |
-| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.749 |
-| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.477 |
-| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 1 | 0 | 0 | 0.413 |
-| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 22 | 0 | 0 | 0.148 |
-| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.606 |
-| congressional-voting | categorical votes | 1 | - | - | - | 1 | 13 | 0 | 0 | 0.046 |
-| adventureworks | sales orders | 0 | - | - | - | 3 | 25 | 0 | 0 | 1.76 |
-| nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.069 |
-| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.142 |
-| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.105 |
-| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.125 |
-| soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 33 | 0 | 0 | 0.204 |
-| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 12 | 0 | 0 | 0.208 |
-| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 30 | 0 | 0 | 0.397 |
+| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.202 |
+| bank-marketing | tabular, mixed types | 4 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 1.516 |
+| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.105 |
+| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.679 |
+| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.284 |
+| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 1 | 0 | 0 | 0.349 |
+| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 21 | 0 | 0 | 0.127 |
+| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.508 |
+| congressional-voting | categorical votes | 1 | - | - | - | 1 | 13 | 0 | 0 | 0.042 |
+| adventureworks | sales orders | 0 | - | - | - | 3 | 25 | 0 | 0 | 1.626 |
+| nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.06 |
+| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 0.958 |
+| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.091 |
+| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.108 |
+| soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 33 | 0 | 0 | 0.188 |
+| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 12 | 0 | 0 | 0.186 |
+| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 30 | 0 | 0 | 0.343 |
 | gse15258-expression (held out) | wide table, 86 samples x 5,006 columns | - | 1 | 1 | 0 | - | - | - | - | - |
-| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.169 |
-| planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.148 |
-| daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.028 |
-| dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.099 |
-| daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.017 |
-| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.049 |
-| messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.012 |
-| weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.044 |
-| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.029 |
+| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.144 |
+| planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.131 |
+| daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.024 |
+| dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.084 |
+| daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.014 |
+| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.04 |
+| messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.022 |
+| weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.042 |
+| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.023 |
 
 ## Held-out datasets
 
@@ -254,6 +248,7 @@ These datasets are scored and left out of the pass/fail comparison. A gain on th
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-21 | `0ad5122` | Merge pull request #540 from fcela/fix/515-fuzzy-duplicates | 9 | 5 | 4 | 0 | 9 | 83 | 0 | 0 | 0.887 |
 | 2026-12-21 | `da2ae87` | Merge pull request #541 from fcela/fix/498-missing-values-differ | 9 | 5 | 4 | 0 | 9 | 83 | 0 | 0 | 0.995 |
 | 2026-12-21 | `b2061f0` | Merge pull request #593 from fcela/fix/589-panel-static-and-spike-runs | 9 | 5 | 4 | 0 | 9 | 83 (-2, better) | 0 | 0 | 0.755 (-0.483) |
 | 2026-12-21 | `b601dee` | Merge pull request #594 from fcela/fix/selection-continuity | 9 | 5 | 4 | 0 | 9 | 85 (+2, worse) | 0 | 0 | 1.238 (+0.2) |
