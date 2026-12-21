@@ -53,3 +53,40 @@ def test_gaussian_dependence_and_unrelated_persistent_series_are_not_stated():
         x[i] = 0.97 * x[i - 1] + e[i]
     rep = onceover.profile(pl.DataFrame({"a": x[:, 0], "b": x[:, 1]}))
     assert _tails(rep) == []
+
+
+def test_dependence_measures_book_cell_executes(capsys):
+    """The book page reads coefficient evidence from statistical findings.
+
+    Type ``statistical`` also covers ``joint_extremes`` statements,
+    whose evidence is corner counts with no ``variables`` key; the
+    page's own frame states three of them (each column against
+    ``parabola``). Selecting by type alone raised ``KeyError`` and
+    broke the Docs workflow on main, so execute the page's code cell
+    here, where pull-request CI runs it.
+    """
+    import json as _json
+    from pathlib import Path
+
+    notebook = (
+        Path(__file__).resolve().parents[1]
+        / "docs" / "book" / "methodology" / "dependence_measures.ipynb"
+    )
+    cells = _json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    (cell,) = [
+        c for c in cells
+        if c["cell_type"] == "code" and 'm["variables"]' in "".join(c["source"])
+    ]
+    namespace = {}
+    exec("".join(cell["source"]), namespace)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 6
+    assert all("pearson=" in line and "spearman=" in line for line in lines)
+    # The frame really does state the wider statistical form, so the
+    # cell above is exercising the selection, not avoiding it.
+    forms = {
+        f.get("specification", {}).get("form")
+        for f in namespace["report"].findings
+        if f["type"] == "statistical"
+    }
+    assert "joint_extremes" in forms
