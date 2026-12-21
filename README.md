@@ -2,9 +2,9 @@
 
 ## TL;DR
 
-Latest change `ca2ce1a` (2026-12-20), Merge pull request #592 from fcela/fix/590-multitable-brief-and-guide: compared with `f70ec23`, 0 total metrics better, 0 worse, 0 worse and accepted.
+Latest change `b601dee` (2026-12-21), Merge pull request #594 from fcela/fix/selection-continuity: compared with `ca2ce1a`, 3 total metrics better, 0 worse, 1 worse and accepted.
 
-| measure | latest (`ca2ce1a`) | previous (`f70ec23`) | first recorded (`1618886`) |
+| measure | latest (`b601dee`) | previous (`ca2ce1a`) | first recorded (`1618886`) |
 |---|---:|---:|---:|
 | Must-tier reference facts stated in the 4,000-character digest | 15 of 19 (unchanged) | 15 of 19 | 7 of 11 |
 | Must-tier reference facts stated in the 4,000-character digest, target mode | 17 of 19 (unchanged) | 17 of 19 | 7 of 11 |
@@ -16,13 +16,13 @@ Latest change `ca2ce1a` (2026-12-20), Merge pull request #592 from fcela/fix/590
 | Relationship statements in the 4,000-character digest of shuffled tables (all false by construction) | 4 (unchanged) | 4 | 136 |
 | Statements that fail verification against the data | 0 (unchanged) | 0 | 0 |
 
-Biggest improvements: none.
+Biggest improvements: invariance reverse 63 → 47; facts changed by layout 108 → 94; redundancy finding permille default 16412 → 16413
 Biggest regressions: none.
-Accepted regressions: none.
+Accepted regressions: invariance noise 33 → 35 (Issue #374 insight follow-up: with vacuous exact dependencies no longer stated, Adult's report fills to its 100-statement cap with substantive candidates (hotspots, associations), so adding a noise column or shuffling rows moves statements across the cap boundary; driver lists also move with one more predictor. Record: docs/benchmarks/2026-11-18-insight-quality.md.)
 
 Hard lines: none breached — no statement failed or errored in verification, and no must-tier reference fact was lost from the 4,000-character digest.
 
-76 change(s) recorded. Latest: `ca2ce1a` (2026-12-20), onceover 0.1.15, seeds [0].
+77 change(s) recorded. Latest: `b601dee` (2026-12-21), onceover 0.1.15, seeds [0].
 
 Each row is one change on main, newest first. A value is followed, in parentheses, by its movement against the change before it, with `better` or `worse` when the metric has a direction. Seconds are compared only between rows produced on the same platform.
 
@@ -40,6 +40,7 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-21 | `b601dee` | Merge pull request #594 from fcela/fix/selection-continuity | 60 | 15 | 17 | 0 | 4 | 94 (-14, better) | 0 | 0 | 13.005 (+1.777) |
 | 2026-12-20 | `ca2ce1a` | Merge pull request #592 from fcela/fix/590-multitable-brief-and-guide | 60 | 15 | 17 | 0 | 4 | 108 | 0 | 0 | 11.228 (-2.387) |
 | 2026-12-20 | `f70ec23` | Merge pull request #571 from fcela/fix/558-prevalent-spells | 60 (+1, better) | 15 | 17 | 0 | 4 | 108 | 0 | 0 | 13.615 (+0.063) |
 | 2026-12-20 | `d84a149` | Merge pull request #526 from fcela/fix/501-contrast-interaction | 59 | 15 | 17 | 0 | 4 | 108 | 0 | 0 | 13.552 (+4.821, worse) |
@@ -117,13 +118,25 @@ Each row is one change on main, newest first. A value is followed, in parenthese
 | 2026-11-15 | `ca275fd` | Merge pull request #323 from fcela/feat/317-gate-history-report | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 13.385 |
 | 2026-11-15 | `1618886` | Merge pull request #320 from fcela/fix/295-agent-token-economy | 20 | 7 | 7 | - | 136 | 408 | 4 | 0 | 6.859 |
 
-## Latest change: `ca2ce1a` Merge pull request #592 from fcela/fix/590-multitable-brief-and-guide
+## Latest change: `b601dee` Merge pull request #594 from fcela/fix/selection-continuity
 
-Compared with `f70ec23`: 0 total metrics better, 0 worse, 0 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
+Compared with `ca2ce1a`: 3 total metrics better, 0 worse, 1 worse and accepted. Rows marked `total` sum the gated datasets; the other rows name one dataset.
 
 ### Better
 
-None.
+| metric | where | before | after | change |
+|---|---|---:|---:|---:|
+| invariance.reverse | total | 63 | 47 | -16 |
+| invariance.total | total | 108 | 94 | -14 |
+| redundancy.finding_permille_default | total | 16412 | 16413 | +1 |
+| invariance.noise | congressional-voting | 12 | 11 | -1 |
+| invariance.reverse | absenteeism-at-work | 21 | 8 | -13 |
+| invariance.reverse | hospital-dha | 5 | 3 | -2 |
+| invariance.reverse | thyroid | 1 | 0 | -1 |
+| invariance.total | absenteeism-at-work | 30 | 18 | -12 |
+| invariance.total | congressional-voting | 14 | 13 | -1 |
+| invariance.total | thyroid | 2 | 1 | -1 |
+| redundancy.finding_permille_default | absenteeism-at-work | 904 | 905 | +1 |
 
 ### Worse
 
@@ -131,29 +144,33 @@ None.
 
 ### Worse and accepted
 
-None.
+| metric | where | before | after | change | reason |
+|---|---|---:|---:|---:|---|
+| invariance.noise | total | 33 | 35 | +2 | Issue #374 insight follow-up: with vacuous exact dependencies no longer stated, Adult's report fills to its 100-statement cap with substantive candidates (hotspots, associations), so adding a noise column or shuffling rows moves statements across the cap boundary; driver lists also move with one more predictor. Record: docs/benchmarks/2026-11-18-insight-quality.md. |
+| invariance.noise | absenteeism-at-work | 7 | 8 | +1 | Issue #374 insight follow-up: with vacuous exact dependencies no longer stated, Adult's report fills to its 100-statement cap with substantive candidates (hotspots, associations), so adding a noise column or shuffling rows moves statements across the cap boundary; driver lists also move with one more predictor. Record: docs/benchmarks/2026-11-18-insight-quality.md. |
+| invariance.noise | hospital-dha | 0 | 2 | +2 | Selection continuity: adding a noise column swaps one predictive statement in the report (one on MS_FTE out, one on N_MD_P_DCD in), where main shows no change. The report now fills the slots that class rationing used to leave empty, so more statements near the bottom of the ranking are selected and one of them changes. Column-order sensitivity falls by 16 on the same run (invariance.reverse 63 -> 47). |
 
 ## Every total metric, last 8 changes
 
 Oldest on the left. A value in a column is followed by its movement against the column before it.
 
-| metric | reading | `1c6dd3a` | `d5d5ed7` | `5bdd59d` | `1e44f8b` | `c0978f8` | `d84a149` | `f70ec23` | `ca2ce1a` |
+| metric | reading | `d5d5ed7` | `5bdd59d` | `1e44f8b` | `c0978f8` | `d84a149` | `f70ec23` | `ca2ce1a` | `b601dee` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | planted.planted | information only | 76 | 76 | 76 | 76 | 76 | 76 | 76 | 76 |
 | planted.found_full | higher is better | 61 | 61 | 61 | 61 | 61 | 61 | 61 | 61 |
-| planted.found_4k | higher is better | 59 | 59 | 59 | 59 | 59 | 59 | 60 (+1, better) | 60 |
-| planted.line_sum_4k | information only | 595 | 594 (-1) | 594 | 594 | 595 (+1) | 595 | 618 (+23) | 618 |
+| planted.found_4k | higher is better | 59 | 59 | 59 | 59 | 59 | 60 (+1, better) | 60 | 60 |
+| planted.line_sum_4k | information only | 594 (-1) | 594 | 594 | 595 (+1) | 595 | 618 (+23) | 618 | 618 |
 | permuted.false_full | lower is better | 7 | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
 | permuted.false_4k | lower is better | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | permuted.false_full_target | lower is better | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
 | permuted.false_4k_target | lower is better | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
 | permuted.findings_full | information only | 209 | 209 | 209 | 209 | 209 | 209 | 209 | 209 |
-| invariance.reverse | lower is better | 73 | 63 (-10, better) | 63 | 63 | 63 | 63 | 63 | 63 |
+| invariance.reverse | lower is better | 63 (-10, better) | 63 | 63 | 63 | 63 | 63 | 63 | 47 (-16, better) |
 | invariance.row_shuffle | lower is better | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 |
 | invariance.rename | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| invariance.noise | lower is better | 33 | 33 | 33 | 33 | 33 | 33 | 33 | 33 |
+| invariance.noise | lower is better | 33 | 33 | 33 | 33 | 33 | 33 | 33 | 35 (+2, worse) |
 | invariance.scale | lower is better | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| invariance.total | lower is better | 118 | 108 (-10, better) | 108 | 108 | 108 | 108 | 108 | 108 |
+| invariance.total | lower is better | 108 (-10, better) | 108 | 108 | 108 | 108 | 108 | 108 | 94 (-14, better) |
 | reference.check_failed | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | reference.must_total | information only | 19 | 19 | 19 | 19 | 19 | 19 | 19 | 19 |
 | reference.must_4k_default | higher is better | 15 | 15 | 15 | 15 | 15 | 15 | 15 | 15 |
@@ -177,20 +194,20 @@ Oldest on the left. A value in a column is followed by its movement against the 
 | reference.must_not_8k_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | reference.must_not_full_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | redundancy.repeated_default | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| redundancy.finding_lines_default | information only | 262 | 255 (-7) | 255 | 255 | 256 (+1) | 256 | 255 (-1) | 255 |
-| redundancy.finding_permille_default | higher is better | 16407 | 16411 (+4, better) | 16411 | 16411 | 16413 (+2, better) | 16413 | 16412 (-1, worse) | 16412 |
+| redundancy.finding_lines_default | information only | 255 (-7) | 255 | 255 | 256 (+1) | 256 | 255 (-1) | 255 | 254 (-1) |
+| redundancy.finding_permille_default | higher is better | 16411 (+4, better) | 16411 | 16411 | 16413 (+2, better) | 16413 | 16412 (-1, worse) | 16412 | 16413 (+1, better) |
 | redundancy.long_decimals_default | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | redundancy.repeated_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| redundancy.finding_lines_target | information only | 182 | 179 (-3) | 179 | 179 | 180 (+1) | 180 | 178 (-2) | 178 |
-| redundancy.finding_permille_target | higher is better | 9577 | 9590 (+13, better) | 9590 | 9590 | 9597 (+7, better) | 9597 | 9587 (-10, worse) | 9587 |
+| redundancy.finding_lines_target | information only | 179 (-3) | 179 | 179 | 180 (+1) | 180 | 178 (-2) | 178 | 178 |
+| redundancy.finding_permille_target | higher is better | 9590 (+13, better) | 9590 | 9590 | 9597 (+7, better) | 9597 | 9587 (-10, worse) | 9587 | 9587 |
 | redundancy.long_decimals_target | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.mismatch | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | truth.error | lower is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| truth.ok | information only | 1092 | 1099 (+7) | 1099 | 1099 | 1099 | 1099 | 1087 (-12) | 1087 |
-| truth.not_checkable | information only | 1225 | 1231 (+6) | 1231 | 1231 | 1231 | 1231 | 1234 (+3) | 1234 |
-| cost.profile_seconds | lower is better | 11.016 | 10.066 | 10.172 (+0.106) | 10.028 | 8.731 (-1.297) | 13.552 (+4.821, worse) | 13.615 (+0.063) | 11.228 (-2.387) |
-| cost.json_chars | information only | 3586947 | 3604479 (+17532) | 3604479 | 3604479 | 3604079 (-400) | 3604079 | 3605799 (+1720) | 3605799 |
-| cost.findings | information only | 1039 | 1043 (+4) | 1043 | 1043 | 1043 | 1043 | 1042 (-1) | 1042 |
+| truth.ok | information only | 1099 (+7) | 1099 | 1099 | 1099 | 1099 | 1087 (-12) | 1087 | 1221 (+134) |
+| truth.not_checkable | information only | 1231 (+6) | 1231 | 1231 | 1231 | 1231 | 1234 (+3) | 1234 | 1266 (+32) |
+| cost.profile_seconds | lower is better | 10.066 | 10.172 (+0.106) | 10.028 | 8.731 (-1.297) | 13.552 (+4.821, worse) | 13.615 (+0.063) | 11.228 (-2.387) | 13.005 (+1.777) |
+| cost.json_chars | information only | 3604479 (+17532) | 3604479 | 3604479 | 3604079 (-400) | 3604079 | 3605799 (+1720) | 3605799 | 3759078 (+153279) |
+| cost.findings | information only | 1043 (+4) | 1043 | 1043 | 1043 | 1043 | 1042 (-1) | 1042 | 1118 (+76) |
 | weighted.must_total | information only | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
 | weighted.must_4k | higher is better | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
 | weighted.must_8k | higher is better | 3 | 3 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -199,39 +216,39 @@ Oldest on the left. A value in a column is followed by its movement against the 
 | weighted.should_4k | higher is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | weighted.should_8k | higher is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | weighted.should_full | higher is better | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| weighted.weighted_findings | information only | 19 | 19 | 19 | 19 | 19 | 19 | 19 | 19 |
+| weighted.weighted_findings | information only | 19 | 19 | 19 | 19 | 19 | 19 | 19 | 20 (+1) |
 
 ## Latest scorecard per dataset
 
 | dataset | kind | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.589 |
-| bank-marketing | tabular, mixed types | 4 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 1.877 |
-| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.124 |
-| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.825 |
-| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.574 |
-| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 2 | 0 | 0 | 0.427 |
-| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 30 | 0 | 0 | 0.151 |
-| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.663 |
-| congressional-voting | categorical votes | 1 | - | - | - | 1 | 14 | 0 | 0 | 0.046 |
-| adventureworks | sales orders | 0 | - | - | - | 3 | 23 | 0 | 0 | 1.908 |
-| nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.086 |
-| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.285 |
-| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.117 |
-| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.128 |
-| soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 21 | 0 | 0 | 0.205 |
-| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 24 | 0 | 0 | 0.21 |
-| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 30 | 0 | 0 | 0.432 |
+| adult-census-income | tabular, mixed types | 5 | 4 | 4 | 0 | 0 | 4 | 0 | 0 | 1.774 |
+| bank-marketing | tabular, mixed types | 4 | 1 | 2 | 0 | 0 | 10 | 0 | 0 | 2.239 |
+| abalone | tabular, correlated measures | 5 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0.147 |
+| bike-sharing-hourly | hourly series with calendar columns | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0.918 |
+| metro-interstate-traffic | hourly time series | 5 | - | - | - | 0 | 3 | 0 | 0 | 1.802 |
+| thyroid | clinical, many flags and missing values | 1 | - | - | - | 0 | 1 | 0 | 0 | 0.513 |
+| absenteeism-at-work | small business table | 3 | - | - | - | 0 | 18 | 0 | 0 | 0.187 |
+| hospital-dha | wide numeric, 64 columns | 4 | - | - | - | 0 | 6 | 0 | 0 | 0.789 |
+| congressional-voting | categorical votes | 1 | - | - | - | 1 | 13 | 0 | 0 | 0.059 |
+| adventureworks | sales orders | 0 | - | - | - | 3 | 23 | 0 | 0 | 2.186 |
+| nab-nyc-taxi | single time series | 3 | - | - | - | 0 | 0 | 0 | 0 | 0.088 |
+| state-unemployment | wide time series, one column per state | 0 | - | - | - | 0 | 6 | 0 | 0 | 1.515 |
+| state-unemployment-long | panel, long form | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0.132 |
+| south-german-credit (held out) | credit table | 5 | 0 | 0 | 0 | 1 | 6 | 0 | 0 | 0.159 |
+| soybean (held out) | categorical agronomy table | 0 | - | - | - | 2 | 33 | 0 | 0 | 0.247 |
+| lace-satellites (held out) | satellite catalogue | 1 | - | - | - | 4 | 12 | 0 | 0 | 0.267 |
+| sec-edgar-company-facts (held out) | event log, filing events | 2 | 3 | 3 | 0 | 2 | 32 | 0 | 0 | 0.49 |
 | gse15258-expression (held out) | wide table, 86 samples x 5,006 columns | - | 1 | 1 | 0 | - | - | - | - | - |
-| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.178 |
-| planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.156 |
-| daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.032 |
-| dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.1 |
-| daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.019 |
-| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.05 |
-| messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.013 |
-| weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.044 |
-| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.027 |
+| column_order_stress | generated numeric battery, latent factors | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0.211 |
+| planted_mix | generated application records with plants | 4 | 2 | 3 | 0 | 0 | 1 | 0 | 0 | 0.183 |
+| daily_regime_break | generated daily series, planted breaks | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.035 |
+| dominant_driver | generated listings, numeric target | 5 | 2 | 2 | 0 | 0 | 1 | 0 | 0 | 0.121 |
+| daily_level_collapse | generated daily series, planted sustained collapse | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.022 |
+| marginal_ranges (held out) | generated range battery | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0.06 |
+| messy_intake (held out) | generated messy intake records | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0.015 |
+| weighted_noise | generated control: independent noise weight | 4 | - | - | - | 0 | 0 | 0 | 0 | 0.053 |
+| weighted_large_cell | generated control: merely large cell | 4 | - | - | - | 0 | 1 | 0 | 0 | 0.031 |
 
 ## Held-out datasets
 
@@ -239,6 +256,7 @@ These datasets are scored and left out of the pass/fail comparison. A gain on th
 
 | date | commit | change | planted found in 4k digest | must statements in 4k digest | must statements in 4k digest, target mode | restatements in the full report | statements on shuffled tables (4k digest) | facts changed by layout | repeated facts in 4k digest | statement mismatches | profile seconds |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2026-12-21 | `b601dee` | Merge pull request #594 from fcela/fix/selection-continuity | 9 | 5 | 4 | 0 | 9 | 85 (+2, worse) | 0 | 0 | 1.238 (+0.2) |
 | 2026-12-20 | `ca2ce1a` | Merge pull request #592 from fcela/fix/590-multitable-brief-and-guide | 9 | 5 | 4 | 0 | 9 | 83 | 0 | 0 | 1.038 (-0.27) |
 | 2026-12-20 | `f70ec23` | Merge pull request #571 from fcela/fix/558-prevalent-spells | 9 | 5 | 4 | 0 | 9 | 83 | 0 | 0 | 1.308 (+0.033) |
 | 2026-12-20 | `d84a149` | Merge pull request #526 from fcela/fix/501-contrast-interaction | 9 | 5 | 4 | 0 | 9 | 83 | 0 | 0 | 1.275 (+0.447) |
