@@ -909,7 +909,7 @@ fn calendar_findings(
             name,
             "cycle",
             format!(
-                "{name} follows a {} cycle along {axis}: highest {at} {} and lowest {at} {}, {:.3} apart on average; the cycle explains {:.0}% of the variance (harmonic fit with a line, autocorrelation-deflated F test, p {})",
+                "{name} follows a {} cycle along {axis}: highest {at} {} and lowest {at} {}, {:.3} apart on average, {:.0}% of the variance (deflated F test, p {})",
                 c.period.adjective(),
                 c.high,
                 c.low,
@@ -949,7 +949,7 @@ fn calendar_findings(
                 name,
                 "trend",
                 format!(
-                    "{name} {} along {axis} by about {:.4} per year once its {cycles_named} {} removed; a straight line explains {:.0}% of the variance left, and the slope is distinguishable from noise (autocorrelation-deflated t-test, p {})",
+                    "{name} {} along {axis} by about {:.4} per year once its {cycles_named} {} removed: a line explains {:.0}% of what is left (deflated t-test, p {})",
                     if slope > 0.0 { "rises" } else { "falls" },
                     slope.abs(),
                     if cal.cycles.len() == 1 { "cycle is" } else { "cycles are" },
