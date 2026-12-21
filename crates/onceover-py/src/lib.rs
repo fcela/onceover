@@ -161,6 +161,11 @@ impl MultiTableReportPy {
     fn to_digest(&self, budget_chars: usize) -> String {
         self.inner.to_digest(budget_chars)
     }
+
+    #[pyo3(signature = (budget_chars=2500))]
+    fn to_brief(&self, budget_chars: usize) -> String {
+        self.inner.to_brief(budget_chars)
+    }
 }
 
 /// Keyword arguments of `profile()` that are not hint keys.
