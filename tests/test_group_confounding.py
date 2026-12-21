@@ -87,7 +87,8 @@ def test_shrunk_but_clear_and_reversed_differences_are_not_called_gone():
     f, v = _verdicts(rep)
     assert v["m_06"] == "weakened", v
     assert v["m_07"] == "reverses", v
-    assert "the other way (m_07)" in f["claim"]
+    other_way = f["claim"].split("differ the other way (")[1].split(")")[0]
+    assert "m_07" in other_way.split(", ")
     # Every checked measure appears in the sentence exactly once.
     m = f["evidence"][0]["metrics"]
     assert sum(m[k] for k in ("held", "gone", "weakened", "reversed", "not_attributable")) == len(v)
