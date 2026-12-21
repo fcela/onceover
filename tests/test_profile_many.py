@@ -259,6 +259,11 @@ def test_report_surface():
     digest = report.to_digest()
     assert "1 candidate foreign key (1 strong" in digest
     assert "orders.customer_id -> customers.customer_id" in digest
+    brief = report.to_brief()
+    assert "Multi-table brief: 2 tables" in brief
+    assert "strong: orders.customer_id -> customers.customer_id" in brief
+    assert len(report.to_brief(90)) <= 120
+    assert "omitted" in report.to_brief(90)
     frame = report.candidates_frame()
     assert frame.height == len(report.candidates)
     assert "MultiTableReport" in repr(report)
@@ -269,6 +274,14 @@ def test_report_surface():
     assert pairs["size_pruned_pairs"] == 1
     assert pairs["probe_checked_pairs"] == 2
     assert pairs["exact_checked_pairs"] == 0  # small frames: the probe is exact
+
+
+def test_agent_guide_notes_polars_brief_and_kumo_module():
+    guide = onceover.agent_guide()
+    assert "pl.from_pandas(df)" in guide
+    assert "onceover_kumo" in guide
+    assert "profile_many({...})" in guide
+    assert "to_brief(2_500)" in guide
 
 
 def test_child_larger_than_parent_is_pruned():
