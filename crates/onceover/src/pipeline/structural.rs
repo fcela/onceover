@@ -880,6 +880,12 @@ fn run_missingness(state: &mut RunState<'_>, table: &TypedTable, prep: &Prepared
             detail.push_str(&clause);
             f.extend(finding);
         }
+        // Observed values on the side of a flag where the column is
+        // mostly missing, against the other side (issue #498).
+        let (observed, clause) = onceover_mines::observed_by_flag(table, &prep.scaffold_excluded);
+        detail.push_str("; ");
+        detail.push_str(&clause);
+        f.extend(observed);
         state.stamp("missingness", PassInfo::ran(detail));
         state.findings.append(&mut f);
     }
@@ -988,6 +994,13 @@ fn run_order_constraints(
             oc_axis.join(", ")
         ));
     }
+    // Two non-negative columns with the signature of spells observed
+    // while under way: the time spent and the time to come (issue
+    // #558). The pair has the comparable scale this pass screens.
+    let (spells, clause) =
+        onceover_mines::prevalent_spells::prevalent_spells(table, &prep.scaffold_excluded);
+    detail.push_str(&format!("; {clause}"));
+    state.findings.extend(spells);
     let info = if out.pairs_screened < out.pairs_total || out.pairs_evaluated < out.pairs_surviving
     {
         PassInfo::capped(detail)
@@ -1096,7 +1109,7 @@ fn run_expectations_and_contrasts(
     if !state.check_deadline("group_contrast") && state.enabled("group_contrast") {
         match state.cfg.hints.as_ref().and_then(|h| h.contrast.as_ref()) {
             Some(spec) => {
-                let out = onceover_mines::group_contrast(table, spec);
+                let out = onceover_mines::group_contrast(table, spec, state.cfg.target.as_deref());
                 match out.skipped {
                     Some(reason) => state.stamp("group_contrast", PassInfo::skipped(reason)),
                     None => {
@@ -1151,5 +1164,25 @@ fn run_expectations_and_contrasts(
         }
         state.stamp("level_contrasts", PassInfo::ran(detail));
         state.findings.extend(out.findings);
+    }
+
+    // A declared contrast mixed with another grouping that shifts the
+    // same measures (issue #563). Runs after both contrast passes so it
+    // can qualify their statements.
+    if state.enabled("group_contrast") && !state.check_deadline("group_contrast") {
+        if let Some(spec) = state.cfg.hints.as_ref().and_then(|h| h.contrast.clone()) {
+            let target = state.cfg.target.clone();
+            let (f, detail) = onceover_mines::group_confounding::group_confounding(
+                table,
+                &spec,
+                target.as_deref(),
+                grouping_excluded,
+                &mut state.findings,
+            );
+            if let Some(info) = state.coverage.get_mut("group_contrast") {
+                info.detail.push_str(&format!("; {detail}"));
+            }
+            state.findings.extend(f);
+        }
     }
 }

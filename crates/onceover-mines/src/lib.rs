@@ -19,11 +19,13 @@ pub mod drift;
 pub mod dtable;
 pub mod encode;
 pub mod expectations;
+pub mod fan_spread;
 pub mod fingerprints;
 mod fingerprints_drift;
 mod fingerprints_peers;
 pub mod followup;
 pub mod gbm;
+pub mod group_confounding;
 pub mod hotspots;
 pub mod hstat;
 pub mod ident;
@@ -32,12 +34,14 @@ pub mod leakage;
 pub mod levels;
 pub mod missingness;
 pub mod modelfail;
+pub mod nonresponse;
 pub mod outcome;
 pub mod outcome_selection;
 pub mod panels;
 pub mod partition_scagnostics;
 pub mod partitions;
 pub mod periods;
+pub mod prevalent_spells;
 pub mod prism;
 pub mod reclassification;
 pub mod regimes;
@@ -50,7 +54,9 @@ pub mod shapes;
 pub mod shared_trend;
 pub mod simpson;
 pub mod slices;
+pub mod slope_stability;
 pub mod surprises;
+pub mod tail_index;
 pub mod targets;
 pub mod trajectory_slices;
 pub mod views;
@@ -91,6 +97,7 @@ pub use leakage::{determining_columns, screen_leakage, screen_leakage_with_entit
 pub use levels::{profile_level_contrasts, LevelContrastInput, LevelsOutcome};
 pub use missingness::{profile_missingness, MissingnessAxis};
 pub use modelfail::{screen_model_failures, ModelFailureConfig};
+pub use nonresponse::observed_by_flag;
 pub use outcome::{
     event_label_of, outcome_account, outcome_contrasts, target_event_label,
     target_event_label_with_role, OutcomeDecl,

@@ -51,6 +51,21 @@ pub(super) fn run_model_passes(
             run_axis_passes(state, table, ttable, prep, meta, structural);
             run_outliers_slices_disc_drift(state, table, ttable, &enc, prep, model_basis);
             run_assoc_hotspots_clusters(state, table, &enc, prep, weights);
+            // A relation carried by the spread of a column behind a
+            // weak pooled association (issue #549).
+            if state.enabled("numeric_dependence") {
+                let target = state.cfg.target.clone();
+                let (f, detail) = onceover_mines::fan_spread::fan_spread(
+                    table,
+                    target.as_deref(),
+                    &prep.scaffold_excluded,
+                    &state.findings,
+                );
+                if let Some(info) = state.coverage.get_mut("dependence_screen") {
+                    info.detail.push_str(&format!("; {detail}"));
+                }
+                state.findings.extend(f);
+            }
 
             // Keep `enc` only if a downstream consumer actually needs it
             // (`extensions`, `model_failures`, or rule sampling flag).
@@ -440,6 +455,74 @@ fn run_regimes_and_interactions(
     }
 }
 
+/// Numeric columns that take at most one distinct finite value within each
+/// entity (static attributes joined onto repeated panel rows, issue #589).
+/// Returns an empty list unless at least one entity appears in multiple rows.
+fn entity_constant_numeric_columns(
+    table: &TypedTable,
+    entity_col: usize,
+    designated_idx: Option<usize>,
+) -> Vec<usize> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut entities: Vec<Option<String>> = Vec::with_capacity(table.n);
+    let mut seen_entities: HashSet<String> = HashSet::new();
+    let mut has_repeated = false;
+    for r in 0..table.n {
+        if table.cols[entity_col].is_null_at(r) {
+            entities.push(None);
+        } else {
+            let key = table.cols[entity_col].render_cell(r);
+            if !seen_entities.insert(key.clone()) {
+                has_repeated = true;
+            }
+            entities.push(Some(key));
+        }
+    }
+    if !has_repeated {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    for (col_idx, col) in table.cols.iter().enumerate() {
+        if col_idx == entity_col || designated_idx == Some(col_idx) || !col.is_numeric() {
+            continue;
+        }
+        let mut per_entity: HashMap<&str, u64> = HashMap::new();
+        let mut constant = true;
+        for (r, ent_opt) in entities.iter().enumerate() {
+            let Some(ent) = ent_opt.as_deref() else {
+                continue;
+            };
+            let Some(v) = col.numeric_at(r) else {
+                continue;
+            };
+            if !v.is_finite() {
+                continue;
+            }
+            let bits = if v == 0.0 {
+                0.0f64.to_bits()
+            } else {
+                v.to_bits()
+            };
+            match per_entity.get(ent) {
+                Some(&prev) if prev != bits => {
+                    constant = false;
+                    break;
+                }
+                None => {
+                    per_entity.insert(ent, bits);
+                }
+                _ => {}
+            }
+        }
+        if constant && !per_entity.is_empty() {
+            out.push(col_idx);
+        }
+    }
+    out
+}
+
 fn run_axis_passes(
     state: &mut RunState<'_>,
     table: &TypedTable,
@@ -450,6 +533,23 @@ fn run_axis_passes(
 ) {
     let frame_time_hint = prep.frame.axis_name.as_deref();
     let default_axis_hint = prep.default_axis_hint.as_deref();
+    let designated_idx = state
+        .cfg
+        .target
+        .as_deref()
+        .and_then(|t| table.names.iter().position(|n| n == t));
+    let entity_const: Vec<usize> = meta
+        .declared_entity_idx
+        .map(|ent| entity_constant_numeric_columns(table, ent, designated_idx))
+        .unwrap_or_default();
+    let entity_const_note = if entity_const.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; skipped {} entity-constant numeric column(s) along the time axis",
+            entity_const.len()
+        )
+    };
 
     if !state.check_deadline("breaks") && state.enabled("breaks") {
         if !state.axis_explicit("breaks") && !prep.axis_gate_open {
@@ -467,9 +567,15 @@ fn run_axis_passes(
             } else {
                 (default_axis_hint, true)
             };
+            let mut break_excluded = structural.measure_excluded.clone();
+            for &c in &entity_const {
+                if !break_excluded.contains(&c) {
+                    break_excluded.push(c);
+                }
+            }
             let (mut f, cov) = profile_breaks(
                 ttable,
-                &structural.measure_excluded,
+                &break_excluded,
                 &state.tier.breaks,
                 time_hint,
                 hinted_only,
@@ -504,11 +610,11 @@ fn run_axis_passes(
                 cov
             } else if dropped > 0 {
                 format!(
-                    "{cov}; {dropped} variance break(s) on measures whose variance change the series pass states from what its fitted structure leaves are not repeated{}",
+                    "{cov}; {dropped} variance break(s) on measures whose variance change the series pass states from what its fitted structure leaves are not repeated{}{entity_const_note}",
                     prep.exclusion_note
                 )
             } else {
-                format!("{cov}{}", prep.exclusion_note)
+                format!("{cov}{}{entity_const_note}", prep.exclusion_note)
             };
             state.stamp("breaks", PassInfo::sampled(cov));
             state.findings.extend(f);
@@ -516,7 +622,13 @@ fn run_axis_passes(
     }
 
     if !state.check_deadline("ordered_partitions") && state.enabled("ordered_partitions") {
-        state.tier.partitions.exclude_responses = structural.measure_excluded.clone();
+        let mut resp_excluded = structural.measure_excluded.clone();
+        for &c in &entity_const {
+            if !resp_excluded.contains(&c) {
+                resp_excluded.push(c);
+            }
+        }
+        state.tier.partitions.exclude_responses = resp_excluded;
         if !state.axis_explicit("ordered_partitions") && !prep.axis_gate_open {
             state.stamp(
                 "ordered_partitions",
@@ -542,10 +654,10 @@ fn run_axis_passes(
             let info2 = match out.status {
                 onceover_mines::PartitionsStatus::NotApplicable(d) => PassInfo::na(d),
                 onceover_mines::PartitionsStatus::Ran(d) => {
-                    PassInfo::ran(format!("{d}{}", prep.exclusion_note))
+                    PassInfo::ran(format!("{d}{}{entity_const_note}", prep.exclusion_note))
                 }
                 onceover_mines::PartitionsStatus::Capped(d) => {
-                    PassInfo::capped(format!("{d}{}", prep.exclusion_note))
+                    PassInfo::capped(format!("{d}{}{entity_const_note}", prep.exclusion_note))
                 }
             };
             state.stamp("ordered_partitions", info2);
@@ -637,7 +749,7 @@ fn run_axis_passes(
                 &state.findings,
                 hinted_only,
             );
-            let info = match out.status {
+            let mut info = match out.status {
                 onceover_mines::AxisBatteryStatus::NotApplicable(d) => PassInfo::na(d),
                 onceover_mines::AxisBatteryStatus::Ran(d) => {
                     PassInfo::ran(format!("{d}{}", prep.exclusion_note))
@@ -646,8 +758,26 @@ fn run_axis_passes(
                     PassInfo::capped(format!("{d}{}", prep.exclusion_note))
                 }
             };
-            state.stamp("ordered_axis", info);
             state.findings.extend(out.findings);
+            // Along a declared axis, whether the relation of each
+            // pair holds or reverses part way (issue #542).
+            let declared = prep
+                .declared_axis
+                .clone()
+                .or_else(|| state.cfg.hints.as_ref().and_then(|h| h.time.clone()));
+            if let Some(axis) = declared {
+                let target = state.cfg.target.clone();
+                let (f, detail) = onceover_mines::slope_stability::slope_stability(
+                    table,
+                    &axis,
+                    target.as_deref(),
+                    &prep.scaffold_excluded,
+                    &mut state.findings,
+                );
+                info.detail.push_str(&format!("; pair slopes: {detail}"));
+                state.findings.extend(f);
+            }
+            state.stamp("ordered_axis", info);
         }
     }
 }

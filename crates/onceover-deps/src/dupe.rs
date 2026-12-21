@@ -222,6 +222,10 @@ pub fn profile_duplicate_encodings_stopped(
         }
         eligible.push(i);
     }
+    // Pairs are examined in the columns' name order, so the findings
+    // kept when the cap is reached do not depend on where the columns
+    // sit in the table.
+    eligible.sort_by(|&a, &b| table.names[a].cmp(&table.names[b]));
     if eligible.len() < 2 {
         return (
             (

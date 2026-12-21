@@ -86,7 +86,7 @@ fans out by the stated factor and extra row count. Partial containment into a
 unique parent is reported as an overlap with exact orphan-row
 counts (nulls are never orphans). The result is a
 `MultiTableReport` — `candidates`, `overlaps`, `coverage`,
-`to_digest()`, `to_json()`, `candidates_frame()` — separate from
+`to_brief()`, `to_digest()`, `to_json()`, `candidates_frame()` — separate from
 the single-table report: `profile_many` does not profile the
 individual tables, and same-table pairs are not examined. Coverage
 states how many pairs were considered at each stage and which

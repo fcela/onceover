@@ -507,6 +507,7 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "location_scale", finding_type: "level_contrast", definition: "The level's median and interquartile range of the measure both differ from the rest's." },
     FormSpec { form: "constant_multiple", finding_type: "level_contrast", definition: "The level's values sit at a near-constant multiple of the rest's distribution." },
     FormSpec { form: "across_measures", finding_type: "level_contrast", definition: "One level of a grouping sits on the same side of its pooled rest on several measures: stated once, naming each measure with its median shift, the per-measure contrasts in the evidence's measures table." },
+    FormSpec { form: "mixed_grouping", finding_type: "group_contrast", definition: "The declared group is spread unevenly over another categorical column that shifts the contrasted measures: names the column and which measures still differ within its levels." },
     FormSpec { form: "profile", finding_type: "level_contrast", definition: "Several levels of one grouping differ from their pooled rest on one measure: the measure's profile over the grouping, stated once, with every tested level's median and tests in the evidence's levels table." },
     FormSpec { form: "bias", finding_type: "model_failure", definition: "The model's residuals in the slice are biased: their mean differs from zero beyond the stated bar." },
     FormSpec { form: "accuracy", finding_type: "model_failure", definition: "The model's error in the slice exceeds its table-wide error beyond the stated bar." },
@@ -516,7 +517,9 @@ pub const FORMS: &[FormSpec] = &[
     FormSpec { form: "first_activity", finding_type: "first_activity", definition: "Entities first become active on the measure after their first observed period." },
     FormSpec { form: "per_period_top_share", finding_type: "concentration_over_time", definition: "The share of the measure held by the top entities in each period." },
     FormSpec { form: "entity_total_tail", finding_type: "outlier_entity", definition: "The entity's total of the measure sits in the tail of the entity totals." },
+    FormSpec { form: "in_progress_spells", finding_type: "statistical", definition: "Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way." },
     FormSpec { form: "nominal_pair", finding_type: "statistical", definition: "The association of two categorical columns." },
+    FormSpec { form: "conditional_spread", finding_type: "statistical", definition: "The spread of one numeric column changes by a factor of at least three across quantile bins of another, behind a weak pooled association." },
     FormSpec { form: "mixed_pair", finding_type: "statistical", definition: "The association of a categorical column and a numeric column." },
     FormSpec { form: "joint_extremes", finding_type: "statistical", definition: "Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies." },
     FormSpec { form: "reversal", finding_type: "conditioned_association", definition: "The pooled association reverses direction within every usable level of the stratifier." },
@@ -2175,6 +2178,17 @@ impl Finding {
                         json!("rows missing a condition value are outside the slice; rows missing the target count as not extreme and not positive")
                     },
                 );
+            }
+            Pattern::GroupContrast => {
+                // A level-dependent contrast (issue #501) names one
+                // level of its grouping column: the level is part of
+                // the statement's identity, or two levels' statements
+                // on the same columns would merge into one.
+                if metrics.get("kind").and_then(Value::as_str) == Some("interaction") {
+                    if let Some(v) = metrics.get("level") {
+                        spec.definition.insert("level".into(), v.clone());
+                    }
+                }
             }
             Pattern::LevelContrast => {
                 // The level is part of the statement's identity:
