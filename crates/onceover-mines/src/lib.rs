@@ -33,6 +33,7 @@ pub mod leakage;
 pub mod levels;
 pub mod missingness;
 pub mod modelfail;
+pub mod nonresponse;
 pub mod outcome;
 pub mod outcome_selection;
 pub mod panels;
@@ -94,6 +95,7 @@ pub use leakage::{determining_columns, screen_leakage, screen_leakage_with_entit
 pub use levels::{profile_level_contrasts, LevelContrastInput, LevelsOutcome};
 pub use missingness::{profile_missingness, MissingnessAxis};
 pub use modelfail::{screen_model_failures, ModelFailureConfig};
+pub use nonresponse::observed_by_flag;
 pub use outcome::{
     event_label_of, outcome_account, outcome_contrasts, target_event_label,
     target_event_label_with_role, OutcomeDecl,

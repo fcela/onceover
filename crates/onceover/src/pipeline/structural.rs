@@ -880,6 +880,12 @@ fn run_missingness(state: &mut RunState<'_>, table: &TypedTable, prep: &Prepared
             detail.push_str(&clause);
             f.extend(finding);
         }
+        // Observed values on the side of a flag where the column is
+        // mostly missing, against the other side (issue #498).
+        let (observed, clause) = onceover_mines::observed_by_flag(table, &prep.scaffold_excluded);
+        detail.push_str("; ");
+        detail.push_str(&clause);
+        f.extend(observed);
         state.stamp("missingness", PassInfo::ran(detail));
         state.findings.append(&mut f);
     }

@@ -1248,6 +1248,47 @@ follow-up. The evidence carries `event_column`, `delay_window`,
 the check's outcome on every run that has a target and a time
 axis, including when no event-time column was found.
 
+### Observed values where a column is mostly missing
+
+A flag often marks the rows where a column is missing (nonresponse
+on `responded = 0`), and a few of those rows may still carry a
+value, recovered by a follow-up or an administrative record. Those
+values are the table's only evidence about the missing ones. The
+`missingness` detector compares them with the values on the other
+state of the flag: for each numeric column missing on 1% to 95% of
+rows and each two-valued flag whose missing rates on its two states
+differ by at least 50 points, with at least 20 observed values on
+each state. The difference is stated as a `missing_values` finding
+(algorithm `observed_by_flag`, subject the column and the flag) when
+its Welch z clears a Bonferroni bar and it is at least 0.2 pooled
+standard deviations. The Bonferroni family, at a family alpha of
+0.01, is the column-by-flag pairs that pass the two filters above;
+the filters use only where values are missing, not the values
+compared.
+
+The statement says that complete-case statistics of the column are
+biased if the flagged side's observed values stand for its missing
+ones, and goes no further about the missingness mechanism than what
+was measured. When another numeric column correlates with the
+column (|r| at least 0.3 on the observed rows), the difference at
+the same value of the most correlated one is stated with its 95%
+interval, from a least-squares fit on it and the flag, and read one
+of three ways: the interval excludes zero (a straight-line
+adjustment for that column does not account for the difference),
+the interval lies inside plus or minus 0.2 pooled standard
+deviations (it does), or neither (the interval is too wide to say).
+The claim
+names that column and says that other columns, and other forms of
+it, were not checked. A gap that depends on a categorical column, or
+on several columns together, is not tested. With no correlated
+numeric column the claim says that it does not tell whether other
+columns account for the difference. The evidence carries both means
+and counts, the difference, `z`, `bar`, and `adjusted_for`,
+`adjusted_difference`, `adjusted_se`, `adjusted_interval` and
+`material_difference` when there is an adjusting column. The values
+observed on the flagged side stand for the missing ones only if they
+were observed at random within it, which the table cannot show.
+
 ### The designated outcome
 
 Designating a target (the `target` argument) states the
