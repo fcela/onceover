@@ -9,13 +9,11 @@ Reviewed for onceover 0.1.15.
 onceover.profile(df, target="y", hints={"time": "day", "entity": "id"})
 ```
 
-`target=` (a keyword argument) names the response; Hint keys go in
-`hints`. A target engages five passes:
+`target=` names the response; hint keys go in `hints`. Five target passes:
 `outcome_account`, `outcome_contrasts`, `target_shapes`, `leakage`,
-`model_failures`. `target_shapes` forms: step, curve, hinge, unordered
-labels. With no axis hint, only the target is jump-screened.
-`event` names the positive target level.
-`entity` names the repeated unit.
+`model_failures`. `target_shapes`: step, curve, hinge, unordered
+labels. Without an axis hint, only the target is jump-screened.
+`event`: positive target level. `entity`: repeated unit.
 
 **Meaning.** `gloss` maps columns or levels to meanings.
 `units` gives units; `labels` sets display names.
@@ -49,7 +47,7 @@ Read `peer_group` in `misfits`/`entity_shifts`, and `population_shifts`.
 
 ## 2. The call and the budgets
 
-`profile(df)` accepts a Polars DataFrame, LazyFrame, or file path (for pandas, pass `pl.from_pandas(df)`).
+`profile(df)` takes a Polars DataFrame, LazyFrame, or file path (`pl.from_pandas(df)` for pandas).
 Lazy or file inputs above 200,000 rows are sampled; `exact=True`
 and `trajectory_slices` read in full by default.
 `source` states the basis. `spec=` takes an edited spec.
@@ -68,7 +66,7 @@ Findings carry `claim`, `subject`, `evidence[0]` (`metrics`, `basis`).
 silence only speaks for work that ran (`report.coverage`: full dict).
 
 `report.verify(df)` recounts checkable findings; `report.rows(id, df)` gives supporting rows.
-`report.to_json(max_chars=..., compact=True)` gives compact JSON; `profile_many({...})` finds cross-table foreign keys (`to_brief(2_500)` / `to_digest(4_000)`).
+`report.to_json(max_chars=..., compact=True)` gives compact JSON; `profile_many({...})` finds cross-table FKs (`to_brief(2_500)` / `to_digest(4_000)`).
 On-request slices: `partition_scagnostics` (also standalone; returns a `dict`), `distribution_slices`, `trajectory_slices` (grains in the `trajectory_entities` hint, `"sum"`/`"mean"` in `trajectory_aggregation`).
 `report.diff(other)` compares runs; `report.to_checks()` exports constraints; `report.to_html()` needs the `html` extra.
 
@@ -76,4 +74,4 @@ On-request slices: `partition_scagnostics` (also standalone; returns a `dict`), 
 
 The default set runs 31 of 49 detectors; use `detectors=[...]` or `onceover.ALL_DETECTORS`. `entity_fingerprints` compares entity mixes by rows or weights along an axis.
 
-With `onceover[kumo]` (module `onceover_kumo`), `KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `sensitivity`, `intervene`, `discover_causal_graph`, `discover_dgp_spec`, and `EpICLModel()` (epistemic/aleatoric split, joint sampling).
+`onceover[kumo]` (`onceover_kumo`): `KumoModel()` adds `anomalies`, `predict`, `fit`, `fit_reference`, `classify`, `sensitivity`, `intervene`, `discover_causal_graph`, `discover_dgp_spec`; `EpICLModel()` adds epistemic/aleatoric + joint sampling.
