@@ -988,6 +988,13 @@ fn run_order_constraints(
             oc_axis.join(", ")
         ));
     }
+    // Two non-negative columns with the signature of spells observed
+    // while under way: the time spent and the time to come (issue
+    // #558). The pair has the comparable scale this pass screens.
+    let (spells, clause) =
+        onceover_mines::prevalent_spells::prevalent_spells(table, &prep.scaffold_excluded);
+    detail.push_str(&format!("; {clause}"));
+    state.findings.extend(spells);
     let info = if out.pairs_screened < out.pairs_total || out.pairs_evaluated < out.pairs_surviving
     {
         PassInfo::capped(detail)

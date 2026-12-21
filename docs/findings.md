@@ -189,6 +189,7 @@ upgrades a statement to an exact constraint.
 | `first_activity` | `first_activity` | Entities first become active on the measure after their first observed period. |
 | `per_period_top_share` | `concentration_over_time` | The share of the measure held by the top entities in each period. |
 | `entity_total_tail` | `outlier_entity` | The entity's total of the measure sits in the tail of the entity totals. |
+| `in_progress_spells` | `statistical` | Two non-negative columns with matching distributions and a share of their sum that is uniform and unrelated to the sum: the time spent and the time to come in spells sampled while under way. |
 | `nominal_pair` | `statistical` | The association of two categorical columns. |
 | `mixed_pair` | `statistical` | The association of a categorical column and a numeric column. |
 | `joint_extremes` | `statistical` | Two numeric columns land in the same tail corner on at least twice as many rows as Gaussian dependence at their rank correlation implies. |
@@ -795,6 +796,38 @@ are tested, not bar-filtered. Three screens test pairs:
 - mixed pairs (a nominal column against a numeric column, same
   screen): a one-way F-test of the numeric column across the
   nominal column's levels, effect the correlation ratio η.
+
+A pair of non-negative columns can be the time already spent and
+the time still to come in spells sampled while under way (an
+unemployment spell or a hospital stay in progress on a survey
+date). The sampling date falls at a uniform point inside each
+spell, so the two columns share a distribution, the first one's
+share of their sum is uniform on [0, 1], and that share is
+unrelated to the sum. Long spells are more likely to be under way,
+so the mean of the sum overstates the typical spell; weighting
+each row by the inverse of the sum recovers the mean of spells as
+they start. The order-constraint pass, which screens pairs on a
+comparable scale, also checks each pair of non-negative numeric
+columns with at least 50 distinct values and 200 complete rows: a
+two-sample Kolmogorov–Smirnov test must find the distributions
+alike (D at most 0.05, p at least 0.01), a one-sample test must
+find the share uniform (D at most 0.04, p at least 0.01), the
+rank correlation between the share's distance from one half and
+the sum must be at most 0.1 (or 3/√n), and the sum's coefficient
+of variation at least 0.2. Two independent lognormal columns can
+give a near-uniform share, but there a large sum comes from one
+large part, which the last-but-one test catches. Two independent
+exponential columns give exactly the same signature as spells of
+gamma-distributed length, so when both columns are within
+distance 0.03 of an exponential and uncorrelated, the pair is
+stated only when a column name contains elapsed, residual,
+remaining, since, until, left or so_far. The statement (type
+`statistical`, form `in_progress_spells`) gives both medians, the
+mean of the sum and the length-weighted (harmonic) mean. It says
+which column is the time spent only when the names say so
+(elapsed, since, so_far or spent against residual, remaining,
+until, left or to_go): the two parts have the same distribution,
+so the data cannot tell them apart.
 
 Each screen Benjamini–Hochberg-corrects over the pairs it tested
 in the run (for the numeric screen under a pair cap, the tested

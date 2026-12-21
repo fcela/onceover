@@ -38,6 +38,7 @@ pub mod panels;
 pub mod partition_scagnostics;
 pub mod partitions;
 pub mod periods;
+pub mod prevalent_spells;
 pub mod prism;
 pub mod reclassification;
 pub mod regimes;
