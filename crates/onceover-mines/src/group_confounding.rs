@@ -72,7 +72,52 @@ fn level_at(col: &TypedCol, r: usize) -> Option<String> {
         TypedCol::Bool { vals } => vals[r].map(|b| b.to_string()),
         TypedCol::Str { .. } | TypedCol::StrOwned { .. } => col.str_at(r).map(str::to_string),
         TypedCol::I64 { .. } | TypedCol::U64 { .. } => col.numeric_at(r).map(crate::fmt_float),
+        // A float-coded grouping (batch 1.0 / 2.0): the shortest text
+        // that round-trips, so two values never share a level.
+        TypedCol::F64 { .. } | TypedCol::Decimal { .. } => col.numeric_at(r).map(|v| v.to_string()),
         _ => None,
+    }
+}
+
+/// Whether a column has at most `max` distinct values, stopping at the
+/// first value past the cap, so a continuous column is rejected
+/// without building a level for every row.
+fn few_values(col: &TypedCol, n: usize, max: usize) -> bool {
+    match col {
+        TypedCol::I64 { .. }
+        | TypedCol::U64 { .. }
+        | TypedCol::F64 { .. }
+        | TypedCol::Decimal { .. } => {
+            let mut seen: Vec<u64> = Vec::with_capacity(max + 1);
+            for r in 0..n {
+                if let Some(v) = col.numeric_at(r) {
+                    let bits = v.to_bits();
+                    if !seen.contains(&bits) {
+                        seen.push(bits);
+                        if seen.len() > max {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        }
+        TypedCol::Str { .. } | TypedCol::StrOwned { .. } => {
+            let mut seen: Vec<&str> = Vec::with_capacity(max + 1);
+            for r in 0..n {
+                if let Some(v) = col.str_at(r) {
+                    if !seen.contains(&v) {
+                        seen.push(v);
+                        if seen.len() > max {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        }
+        TypedCol::Bool { .. } => true,
+        _ => false,
     }
 }
 
@@ -223,8 +268,13 @@ fn adjusted_difference(
 #[derive(Clone, Copy, PartialEq)]
 enum Verdict {
     Holds,
+    /// Compatible with zero once the stratifier is held fixed.
     Gone,
+    /// Same sign and clear of zero, but smaller than half its raw size,
+    /// or neither clear of zero nor compatible with it.
     Weakened,
+    /// Clear of zero inside the levels with the opposite sign.
+    Reverses,
     /// The difference fades but the stratifier does not shift the
     /// measure, so it is not the stratifier's doing.
     NotAttributable,
@@ -239,9 +289,11 @@ fn verdict(a: &Adjusted) -> Verdict {
     let same_sign = a.adjusted.signum() == a.raw.signum();
     if z.abs() >= HOLDS_Z && same_sign && a.adjusted.abs() >= 0.5 * a.raw.abs() {
         Verdict::Holds
+    } else if z.abs() >= HOLDS_Z && !same_sign {
+        Verdict::Reverses
     } else if a.shift_p > MAX_SHIFT_P {
         Verdict::NotAttributable
-    } else if z.abs() < GONE_Z || (same_sign && a.adjusted.abs() < 0.25 * a.raw.abs()) {
+    } else if z.abs() < GONE_Z {
         Verdict::Gone
     } else {
         Verdict::Weakened
@@ -364,6 +416,9 @@ pub fn group_confounding(
             continue;
         }
         let col = &table.cols[si];
+        if !few_values(col, table.n, MAX_LEVELS) {
+            continue;
+        }
         let raw: Vec<Option<String>> = (0..table.n).map(|r| level_at(col, r)).collect();
         let mut names: Vec<String> = raw.iter().flatten().cloned().collect();
         names.sort();
@@ -435,54 +490,74 @@ pub fn group_confounding(
     } else {
         String::new()
     };
-    let holds: Vec<String> = rows
-        .iter()
-        .filter(|r| r.2 == Verdict::Holds)
-        .map(|r| r.0.clone())
-        .collect();
-    let gone: Vec<String> = rows
-        .iter()
-        .filter(|r| r.2 == Verdict::Gone)
-        .map(|r| r.0.clone())
-        .collect();
-    let weak: Vec<String> = rows
-        .iter()
-        .filter(|r| r.2 == Verdict::Weakened)
-        .map(|r| r.0.clone())
-        .collect();
+    let names_of = |v: Verdict| -> Vec<String> {
+        rows.iter()
+            .filter(|r| r.2 == v)
+            .map(|r| r.0.clone())
+            .collect()
+    };
+    let holds = names_of(Verdict::Holds);
+    let gone = names_of(Verdict::Gone);
+    let weak = names_of(Verdict::Weakened);
+    let reversed = names_of(Verdict::Reverses);
+    let unmoved = names_of(Verdict::NotAttributable);
     let gtext = format!("{gname} = '{glevel}'");
-    let mut claim = format!(
-        "the contrast of {gtext} against the rest is mixed with {sname}: {spread}, and {sname} shifts the measures as well. Holding {sname} fixed, "
-    );
-    claim.push_str(&match holds.len() {
-        0 => format!(
-            "none of the {} measures the contrast names still differs",
-            rows.len()
-        ),
-        k => format!(
-            "{k} of the {} measures the contrast names still differ ({})",
-            rows.len(),
+    let verb = |k: usize, one: &str, many: &str| {
+        if k == 1 {
+            one.to_string()
+        } else {
+            many.to_string()
+        }
+    };
+    // Every measure checked is in exactly one of these clauses.
+    let mut parts: Vec<String> = Vec::new();
+    if !holds.is_empty() {
+        parts.push(format!(
+            "{} {} at least half of {} difference ({})",
+            holds.len(),
+            verb(holds.len(), "keeps", "keep"),
+            verb(holds.len(), "its", "their"),
             list(&holds)
-        ),
-    });
-    claim.push_str(&format!(
-        "; {} no longer differ{} ({}), so their unadjusted differences come from {sname}, not from the group",
-        gone.len(),
-        if gone.len() == 1 { "s" } else { "" },
-        list(&gone)
-    ));
+        ));
+    }
     if !weak.is_empty() {
-        claim.push_str(&format!(
-            "; {} {} ({})",
+        parts.push(format!(
+            "{} still {} but by less than half as much, or not clearly ({})",
             weak.len(),
-            if weak.len() == 1 {
-                "shrinks but does not vanish"
-            } else {
-                "shrink but do not vanish"
-            },
+            verb(weak.len(), "differs", "differ"),
             list(&weak)
         ));
     }
+    if !reversed.is_empty() {
+        parts.push(format!(
+            "{} {} the other way ({})",
+            reversed.len(),
+            verb(reversed.len(), "differs", "differ"),
+            list(&reversed)
+        ));
+    }
+    parts.push(format!(
+        "{} no longer {} ({}), so {} unadjusted {} from {sname}, not from the group",
+        gone.len(),
+        verb(gone.len(), "differs", "differ"),
+        list(&gone),
+        verb(gone.len(), "its", "their"),
+        verb(gone.len(), "difference comes", "differences come")
+    ));
+    if !unmoved.is_empty() {
+        parts.push(format!(
+            "{} {} clearly within {sname}, though {sname} does not move {} ({})",
+            unmoved.len(),
+            verb(unmoved.len(), "no longer differs", "no longer differ"),
+            verb(unmoved.len(), "it", "them"),
+            list(&unmoved)
+        ));
+    }
+    let claim = format!(
+        "the contrast of {gtext} against the rest is mixed with {sname}: {spread}, and {sname} shifts the measures as well. Holding {sname} fixed, of the {} contrasted measures checked, {}",
+        rows.len(),
+        parts.join("; ")
+    );
     let table_rows: Vec<Value> = rows
         .iter()
         .map(|(m, a, vd)| {
@@ -491,7 +566,7 @@ pub fn group_confounding(
                 "difference": a.raw,
                 "adjusted_difference": a.adjusted,
                 "adjusted_se": a.se,
-                "verdict": match vd { Verdict::Holds => "holds", Verdict::Gone => "gone", Verdict::Weakened => "weakened", Verdict::NotAttributable => "not_attributable" },
+                "verdict": match vd { Verdict::Holds => "holds", Verdict::Gone => "gone", Verdict::Weakened => "weakened", Verdict::Reverses => "reverses", Verdict::NotAttributable => "not_attributable" },
                 "stratifier_shift_p": a.shift_p,
             })
         })
@@ -518,6 +593,10 @@ pub fn group_confounding(
                         "; unadjusted: within {sname} it shrinks to {} ({z:.1} standard errors)",
                         crate::fmt_float(a.adjusted)
                     ),
+                    Verdict::Reverses => format!(
+                        "; unadjusted: within {sname} it reverses to {} ({z:.1} standard errors)",
+                        crate::fmt_float(a.adjusted)
+                    ),
                     Verdict::NotAttributable => continue,
                 };
                 f.claim.push_str(&tail);
@@ -542,14 +621,19 @@ pub fn group_confounding(
         .collect();
     for i in across {
         let f = &mut findings[i];
-        f.claim.push_str(&if holds.is_empty() {
-            format!("; unadjusted: within {sname} none of these differ")
+        let still: Vec<String> = holds.iter().chain(&weak).cloned().collect();
+        let mut tail = if still.is_empty() {
+            format!("; unadjusted: within {sname} none of these differ the same way")
         } else {
             format!(
-                "; unadjusted: within {sname} only {} still differ",
-                list(&holds)
+                "; unadjusted: within {sname} only {} still differ the same way",
+                list(&still)
             )
-        });
+        };
+        if !reversed.is_empty() {
+            tail.push_str(&format!(" and {} differ the other way", list(&reversed)));
+        }
+        f.claim.push_str(&tail);
         if let Some(ev) = f.evidence.first_mut() {
             ev.metrics.insert("adjusted_for".into(), json!(sname));
         }
@@ -571,6 +655,9 @@ pub fn group_confounding(
         ("measures".to_string(), Value::Array(table_rows)),
         ("held".to_string(), json!(holds.len())),
         ("gone".to_string(), json!(gone.len())),
+        ("weakened".to_string(), json!(weak.len())),
+        ("reversed".to_string(), json!(reversed.len())),
+        ("not_attributable".to_string(), json!(unmoved.len())),
     ]);
     let mut finding = Finding::new(
         Pattern::GroupContrast,
@@ -585,7 +672,7 @@ pub fn group_confounding(
         Method::new(
             "group_contrast",
             "stratified_contrast",
-            "for each categorical column with 2 to 8 levels whose Cramér's V with the group is between 0.2 and 0.95 (chi-square p at most 1e-3), each contrasted numeric measure's group-minus-rest difference is recomputed within its levels and pooled with inverse-variance weights over the levels where each side has at least 3 rows, covering at least half the rows; a difference holds at |z| >= 3 keeping its sign and at least half its size, and is gone at |z| < 2 or below a quarter of its size, laid to the column only when the column shifts the measure once the group difference is removed (chi-square p at most 1e-3); the column that removes the most differences is named (onceover v0.1)",
+            "for each categorical column with 2 to 8 levels whose Cramér's V with the group is between 0.2 and 0.95 (chi-square p at most 1e-3), each contrasted numeric measure's group-minus-rest difference is recomputed within its levels and pooled with inverse-variance weights over the levels where each side has at least 3 rows, covering at least half the rows; a difference holds at |z| >= 3 keeping its sign and at least half its size, reverses at |z| >= 3 with the opposite sign, is gone at |z| < 2 and is weakened otherwise; gone and weakened are laid to the column only when the column shifts the measure once the group difference is removed (chi-square p at most 1e-3); the column that removes the most differences is named (onceover v0.1)",
         ),
     );
     finding.category = Category::Associations;

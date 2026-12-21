@@ -942,8 +942,9 @@ column that shifts the same measures, as when most treated samples
 were run in one batch and most controls in another. The group
 contrast then repeats that column's effect on every measure it
 moves. Once the contrasts below are computed, each categorical
-column with 2 to 8 levels (a numeric column counts when it has at
-most 8 distinct values) whose Cramér's V with the group lies
+column with 2 to 8 levels (a numeric column, integer or float,
+counts when it has at most 8 distinct values; the count stops at
+the ninth) whose Cramér's V with the group lies
 between 0.2 and 0.95, at a chi-square p of at most 1e-3, is
 checked: each contrasted numeric measure's group-minus-rest
 difference is recomputed within its levels and pooled with
@@ -951,11 +952,15 @@ inverse-variance weights, over the levels where each side has at
 least 3 rows, which must cover at least half the rows. A
 difference holds when the pooled within-level difference is at
 least 3 standard errors from zero, keeps its sign and keeps at
-least half its size. It is gone when it falls below 2 standard
-errors or a quarter of its size, but only when the column itself
-shifts the measure once the group difference is removed
-(chi-square p at most 1e-3); a difference that fades on a measure
-the column does not move is not laid at its door. The column that
+least half its size, and reverses when it is at least 3 standard
+errors from zero with the opposite sign. It is gone when it falls
+below 2 standard errors, and weakened otherwise (clear of zero but
+under half its size, or between 2 and 3 standard errors). Gone and
+weakened are laid to the column only when the column itself shifts
+the measure once the group difference is removed (chi-square p at
+most 1e-3); a difference that fades on a measure the column does
+not move is listed as such, not laid at its door. Every measure
+checked appears in exactly one of these groups in the claim. The column that
 removes the most differences is named in a statement (type
 `group_contrast`, form `mixed_grouping`) that gives the group's
 share in its levels and lists the measures that still differ and
