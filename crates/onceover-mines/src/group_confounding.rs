@@ -270,27 +270,37 @@ enum Verdict {
     Holds,
     /// Compatible with zero once the stratifier is held fixed.
     Gone,
-    /// Same sign and clear of zero, but smaller than half its raw size,
-    /// or neither clear of zero nor compatible with it.
+    /// Same sign and clear of zero, but smaller than half its raw size
+    /// (whether or not the stratifier shifts the measure), or neither
+    /// clear of zero nor compatible with it on a measure the
+    /// stratifier shifts.
     Weakened,
     /// Clear of zero inside the levels with the opposite sign.
     Reverses,
-    /// The difference fades but the stratifier does not shift the
-    /// measure, so it is not the stratifier's doing.
+    /// The difference is no longer clear of zero, but the stratifier
+    /// does not shift the measure, so the fading is not laid to it.
     NotAttributable,
 }
 
 /// The stratifier must shift a measure at this probability for a
-/// difference that fades to be laid at its door.
+/// difference that is no longer clear of zero to be laid to it.
 const MAX_SHIFT_P: f64 = 1e-3;
 
 fn verdict(a: &Adjusted) -> Verdict {
     let z = a.adjusted / a.se;
     let same_sign = a.adjusted.signum() == a.raw.signum();
-    if z.abs() >= HOLDS_Z && same_sign && a.adjusted.abs() >= 0.5 * a.raw.abs() {
-        Verdict::Holds
-    } else if z.abs() >= HOLDS_Z && !same_sign {
-        Verdict::Reverses
+    // A difference clear of zero is read from z alone: it holds,
+    // reverses or has shrunk, whatever the column does to the
+    // measure. The shift test only decides whether a difference
+    // that is no longer clear is laid to the column.
+    if z.abs() >= HOLDS_Z {
+        if !same_sign {
+            Verdict::Reverses
+        } else if a.adjusted.abs() >= 0.5 * a.raw.abs() {
+            Verdict::Holds
+        } else {
+            Verdict::Weakened
+        }
     } else if a.shift_p > MAX_SHIFT_P {
         Verdict::NotAttributable
     } else if z.abs() < GONE_Z {
@@ -672,7 +682,7 @@ pub fn group_confounding(
         Method::new(
             "group_contrast",
             "stratified_contrast",
-            "for each categorical column with 2 to 8 levels whose Cramér's V with the group is between 0.2 and 0.95 (chi-square p at most 1e-3), each contrasted numeric measure's group-minus-rest difference is recomputed within its levels and pooled with inverse-variance weights over the levels where each side has at least 3 rows, covering at least half the rows; a difference holds at |z| >= 3 keeping its sign and at least half its size, reverses at |z| >= 3 with the opposite sign, is gone at |z| < 2 and is weakened otherwise; gone and weakened are laid to the column only when the column shifts the measure once the group difference is removed (chi-square p at most 1e-3); the column that removes the most differences is named (onceover v0.1)",
+            "for each categorical column with 2 to 8 levels whose Cramér's V with the group is between 0.2 and 0.95 (chi-square p at most 1e-3), each contrasted numeric measure's group-minus-rest difference is recomputed within its levels and pooled with inverse-variance weights over the levels where each side has at least 3 rows, covering at least half the rows; a difference holds at |z| >= 3 keeping its sign and at least half its size, reverses at |z| >= 3 with the opposite sign, is weakened at |z| >= 3 keeping its sign but under half its size, is gone at |z| < 2 and is weakened between; a difference under 3 standard errors is laid to the column, as gone or weakened, only when the column shifts the measure once the group difference is removed (chi-square p at most 1e-3); the column that removes the most differences is named (onceover v0.1)",
         ),
     );
     finding.category = Category::Associations;
@@ -705,5 +715,32 @@ mod tests {
         let (v, p) = cramers_v(&g, &l, 2);
         assert!((v - 0.6).abs() < 1e-9);
         assert!(p < 1e-9);
+    }
+
+    fn adj(raw: f64, adjusted: f64, se: f64, shift_p: f64) -> Adjusted {
+        Adjusted {
+            raw,
+            adjusted,
+            se,
+            shift_p,
+        }
+    }
+
+    #[test]
+    fn a_shrunk_but_clear_difference_is_weakened_whatever_the_shift_test_says() {
+        // Clear of zero (4 standard errors), same sign, under half the
+        // raw difference, on a measure the stratifier does not shift.
+        assert!(verdict(&adj(1.0, 0.4, 0.1, 0.5)) == Verdict::Weakened);
+        // The same with a significant shift.
+        assert!(verdict(&adj(1.0, 0.4, 0.1, 1e-6)) == Verdict::Weakened);
+    }
+
+    #[test]
+    fn only_a_difference_no_longer_clear_turns_on_the_shift_test() {
+        assert!(verdict(&adj(1.0, 0.1, 0.1, 0.5)) == Verdict::NotAttributable);
+        assert!(verdict(&adj(1.0, 0.1, 0.1, 1e-6)) == Verdict::Gone);
+        assert!(verdict(&adj(1.0, 0.25, 0.1, 1e-6)) == Verdict::Weakened);
+        assert!(verdict(&adj(1.0, 0.8, 0.1, 0.5)) == Verdict::Holds);
+        assert!(verdict(&adj(1.0, -0.5, 0.1, 0.5)) == Verdict::Reverses);
     }
 }
