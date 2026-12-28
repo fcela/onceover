@@ -507,7 +507,7 @@ fn standardize_exact(name: String, exact: Vec<Option<i128>>, raw: Vec<Option<f64
         .map(|v| {
             v.map(|x| {
                 x.checked_sub(origin)
-                    .map_or_else(|| x as f64 - origin as f64, |d| d as f64)
+                    .map_or(x as f64 - origin as f64, |d| d as f64)
             })
         })
         .collect();

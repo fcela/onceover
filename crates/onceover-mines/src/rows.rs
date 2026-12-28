@@ -941,7 +941,7 @@ fn fit_line(pairs: &[(f64, f64)]) -> Option<(f64, f64)> {
         sxx += (x - mx) * (x - mx);
         sxy += (x - mx) * (y - my);
     }
-    (sxx > 0.0).then(|| (sxy / sxx, my - sxy / sxx * mx))
+    (sxx > 0.0).then_some((sxy / sxx, my - sxy / sxx * mx))
 }
 
 /// Slope, intercept, largest ordinary residual, complete rows, and the
