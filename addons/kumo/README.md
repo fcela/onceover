@@ -186,7 +186,7 @@ spec = model.discover_dgp_spec(train, target="charges")
 print(spec.to_digest())
 print(spec.features)       # per-feature shapes, transforms, learners, ARD weights
 print(spec.interactions)   # ranked 2nd-order ALE / varying-coefficient pairs
-print(spec.fidelity)       # glass-box ceiling: r2_additive, r2_ga2m
+print(spec.fidelity)       # share of Kumo reproduced, fit to the data, pairs still unexplained
 formula = spec.to_mboostrs_formula(include_interactions=True)
 train_aug = spec.apply_transforms(train, include_indices=True)
 ```
@@ -195,8 +195,12 @@ In a single KV-cached pass, `discover_dgp_spec` runs five layers:
 1. Shadow-null OAT/ICE screening to drop noise predictors while keeping pure-interaction variables.
 2. Two-fold OOF conditional quantile diagnostics (variance-mean slope, tail ratio, heteroscedasticity, family hint).
 3. On-manifold 1D ALE curves for linearity, log-input linearization, monotonicity, quantile-knot safety, and ARD relevance weights.
-4. Targeted pairwise fANOVA (2nd-order ALE and numeric×categorical varying coefficients) with an upfront glass-box fidelity certificate (`r2_additive`, `r2_ga2m`).
+4. Pairs of columns, from two sources named in `spec.interactions["source"]`. `kumo` pairs come from Kumo's predictions (2nd-order ALE and numeric×categorical slopes). `data` pairs come from a check of the data itself: held-out residuals of an additive model are tested for every pair of columns, including columns that layer 1 dropped, and the columns of a found pair are restored.
 5. Sparse active-subspace derived indices (`as_z1`, `as_z2`) when `r2_ga2m < 0.96`.
+
+`r2_additive` and `r2_ga2m` say how much of *Kumo's predictions* the terms reproduce, not how well they fit the data. `r2_data` is the held-out R² on the data, and `unexplained_pairs` lists pairs the residuals still follow. `glass_box_sufficient` needs both `r2_ga2m >= 0.95` and no unexplained pair. The specification does not cover earlier values of a column, or slopes and shifts of single groups: check the residuals of the fitted model for those.
+
+`apply_transforms` adds the columns the formula names: logs, indices, and one column of joint levels for a pair of label columns. Date columns pass through it. `discover_dgp_spec` needs dates left out of `features`, or converted to numbers or labels.
 
 ## Epistemic / aleatoric uncertainty and joint laws (`EpICLModel`)
 

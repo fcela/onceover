@@ -4,6 +4,7 @@ pub(crate) mod dgp_spec;
 pub(crate) mod discovery;
 pub(crate) mod doe;
 pub(crate) mod graph;
+mod residual_pairs;
 pub(crate) mod stats;
 
 use std::collections::{BTreeMap, HashSet};
@@ -291,7 +292,10 @@ pub(crate) fn discover_causal_graph_impl(
             "classifier must be KumoModel(task='classification')",
         ));
     }
-    let frame = extract_dataframe(df, "df")?;
+    let wanted = columns
+        .as_ref()
+        .map(|c| c.iter().cloned().chain(target.clone()).collect::<Vec<_>>());
+    let frame = extract_columns(df, "df", wanted.as_deref())?;
     let parsed_temporal = extract_temporal_order(temporal_order)?;
     let options = CausalOptions {
         columns,
@@ -468,12 +472,24 @@ impl DgpSpec {
         &self,
         df: &Bound<'_, PyAny>,
         include_indices: bool,
-    ) -> PyResult<PyDataFrame> {
-        let frame = extract_dataframe(df, "df")?;
-        self.inner
+    ) -> PyResult<Py<PyAny>> {
+        // Columns the add-on cannot read, such as dates, pass through.
+        let (frame, _) = readable_columns(df, "df")?;
+        let out = self
+            .inner
             .apply_transforms(&frame, include_indices)
-            .map(PyDataFrame)
-            .map_err(polars_error)
+            .map_err(polars_error)?;
+        let added: Vec<String> = out
+            .get_column_names()
+            .iter()
+            .map(|c| c.to_string())
+            .filter(|c| frame.column(c).is_err())
+            .collect();
+        if added.is_empty() {
+            return Ok(df.clone().unbind());
+        }
+        let added = PyDataFrame(out.select(added).map_err(polars_error)?);
+        Ok(df.call_method1("hstack", (added,))?.unbind())
     }
 
     fn to_digest(&self) -> String {
@@ -521,7 +537,13 @@ pub(crate) fn discover_dgp_spec_impl(
     ale2_bins: usize,
 ) -> PyResult<DgpSpec> {
     model.require_regression()?;
-    let frame = extract_dataframe(df, "df")?;
+    let wanted = features.as_ref().map(|f| {
+        f.iter()
+            .cloned()
+            .chain([target.to_string()])
+            .collect::<Vec<_>>()
+    });
+    let frame = extract_columns(df, "df", wanted.as_deref())?;
     let opts = DgpSpecOptions {
         num_estimators: num_estimators.max(1),
         max_rows: max_rows.max(32),
@@ -728,10 +750,64 @@ pub(crate) fn _spearman_corr(x: Vec<f64>, y: Vec<f64>) -> f64 {
     stats::spearman_corr(&x, &y)
 }
 
+/// The columns this add-on can read, and the names and types of the others.
+fn readable_columns(
+    obj: &Bound<'_, PyAny>,
+    name: &str,
+) -> PyResult<(DataFrame, Vec<(String, String)>)> {
+    if let Ok(df) = obj.extract::<PyDataFrame>() {
+        return Ok((df.0, Vec::new()));
+    }
+    let polars = obj.py().import("polars")?.getattr("DataFrame")?;
+    if !obj.is_instance(&polars)? {
+        return Err(PyTypeError::new_err(format!(
+            "{name} must be a polars.DataFrame"
+        )));
+    }
+    let (mut good, mut bad) = (Vec::new(), Vec::new());
+    for column in obj.getattr("columns")?.extract::<Vec<String>>()? {
+        if obj
+            .get_item(vec![column.clone()])?
+            .extract::<PyDataFrame>()
+            .is_ok()
+        {
+            good.push(column);
+        } else {
+            let kind = obj.get_item(&column)?.getattr("dtype")?.str()?.to_string();
+            bad.push((column, kind));
+        }
+    }
+    let frame = obj.get_item(good)?.extract::<PyDataFrame>()?.0;
+    Ok((frame, bad))
+}
+
+/// A frame for an analysis of `wanted` columns (all of them for `None`).
+/// Columns that cannot be read are left out when they are not wanted, and are
+/// named in the error otherwise.
+fn extract_columns(
+    obj: &Bound<'_, PyAny>,
+    name: &str,
+    wanted: Option<&[String]>,
+) -> PyResult<DataFrame> {
+    let (frame, bad) = readable_columns(obj, name)?;
+    let needed: Vec<String> = bad
+        .iter()
+        .filter(|(c, _)| wanted.is_none_or(|w| w.contains(c)))
+        .map(|(c, kind)| format!("{c:?} ({kind})"))
+        .collect();
+    if needed.is_empty() {
+        Ok(frame)
+    } else {
+        Err(PyTypeError::new_err(format!(
+            "Kumo cannot read these columns of {name}: {}. Leave them out, or convert them to \
+             numbers or labels (for a date, the number of days since the first one or its weekday)",
+            needed.join(", ")
+        )))
+    }
+}
+
 fn extract_dataframe(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<DataFrame> {
-    obj.extract::<PyDataFrame>()
-        .map(|df| df.0)
-        .map_err(|_| PyTypeError::new_err(format!("{name} must be a polars.DataFrame")))
+    extract_columns(obj, name, None)
 }
 
 fn extract_temporal_order(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<Vec<String>>>> {

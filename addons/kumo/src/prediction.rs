@@ -163,7 +163,8 @@ pub(crate) fn prepare_context(
     }
     if targets.len() > context_limit {
         return Err(PyValueError::new_err(format!(
-            "the context has {} rows with a finite target; with {} features at most {context_limit} fit",
+            "the context has {} rows with a finite target; with {} features at most {context_limit} fit; \
+             pass a sample, such as context.sample({context_limit}, seed=0)",
             targets.len(),
             features.len()
         )));

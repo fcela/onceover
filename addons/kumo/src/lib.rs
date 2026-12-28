@@ -254,7 +254,9 @@ impl KumoModel {
     /// query row is predicted from it. The result has one row per query row,
     /// in order: `mean`, the mean of the 999 predicted quantiles, and a
     /// `q<level>` column for each requested quantile level (multiples of
-    /// 0.001). Context rows with a missing target are left out. A feature is
+    /// 0.001). The context holds at most 4,096 rows, fewer with many features;
+    /// pass a sample of a larger table. Queries have no limit. Context rows
+    /// with a missing target are left out. A feature is
     /// read as labels or numbers by its dtype in `context`.
     #[pyo3(signature = (context, query, *, target, features, seed=0, num_estimators=4, quantiles=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
