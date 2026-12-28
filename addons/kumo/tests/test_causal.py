@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import os
@@ -364,3 +365,59 @@ def test_live_discover_dgp_spec_higher_order_active_subspace():
     assert "as_z1" in transformed.columns
     f_idx = spec.to_mboostrs_formula(include_interactions=True, include_indices=True)
     assert "bbs(as_z1" in f_idx
+
+
+def _pairs_without_main_effects():
+    rng = random.Random(909)
+    n = 2500
+    a = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    b = [rng.gauss(0.0, 1.0) for _ in range(n)]
+    size = [rng.uniform(0.0, 1.0) for _ in range(n)]
+    day = [rng.choice(["mon", "tue", "sat"]) for _ in range(n)]
+    place = [rng.choice(["mall", "street"]) for _ in range(n)]
+    y = [
+        2.0 * s + 0.15 * u * v + (0.4 if d == "sat" and p == "mall" else 0.0) + rng.gauss(0.0, 0.2)
+        for u, v, s, d, p in zip(a, b, size, day, place)
+    ]
+    start = datetime.date(2024, 1, 1)
+    return pl.DataFrame({
+        "a": a, "b": b, "size": size, "day": day, "place": place, "y": y,
+        "date": [start + datetime.timedelta(days=i // 10) for i in range(n)],
+    })
+
+
+def test_live_dgp_spec_adds_pairs_found_in_the_data():
+    model = _live_model()
+    df = _pairs_without_main_effects()
+    features = ["a", "b", "size", "day", "place"]
+    spec = model.discover_dgp_spec(df, "y", features, num_estimators=2, max_rows=600, seed=0)
+
+    pairs = {frozenset((r["var1"], r["var2"])) for r in spec.interactions.iter_rows(named=True)}
+    assert {frozenset(("a", "b")), frozenset(("day", "place"))} <= pairs
+    assert {"a", "b", "day", "place"} <= set(spec.selected_features)
+    assert set(spec.interactions["source"]) <= {"kumo", "data"}
+    assert spec.fidelity["unexplained_pairs"] == []
+    assert 0.8 < spec.fidelity["r2_data"] < 1.0
+
+    # The label pair is one column of joint levels, and the date passes through.
+    out = spec.apply_transforms(df)
+    joint = next(c for c in out.columns if c in ("day_x_place", "place_x_day"))
+    assert out[joint].n_unique() == 6
+    assert out["date"].equals(df["date"])
+    assert f"bols({joint})" in spec.to_mboostrs_formula()
+
+    # Without pairs the specification says what it leaves out.
+    main = model.discover_dgp_spec(
+        df, "y", features, num_estimators=2, max_rows=600, seed=0, include_interactions=False)
+    assert len(main.fidelity["unexplained_pairs"]) >= 2
+    assert not main.fidelity["glass_box_sufficient"]
+    assert "pairs still left" in main.to_digest()
+
+
+def test_live_unreadable_columns_are_named():
+    model = _live_model()
+    df = _pairs_without_main_effects()
+    with pytest.raises(TypeError, match='"date" \\(Date\\)'):
+        model.discover_dgp_spec(df, "y")
+    with pytest.raises(TypeError, match="must be a polars.DataFrame"):
+        model.discover_dgp_spec({"a": [1.0]}, "y")

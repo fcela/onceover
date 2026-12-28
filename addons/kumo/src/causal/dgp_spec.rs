@@ -17,6 +17,7 @@
 //!    $R^2_{\text{GA2M}} < 0.96$, central-difference gradients on the cached
 //!    context extract 1–2 sparse oblique / power-law combinations.
 
+use super::residual_pairs::{Values, check_pairs};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -79,9 +80,19 @@ pub(crate) struct DgpFeatureSpec {
 pub(crate) struct DgpInteractionSpec {
     pub(crate) var1: String,
     pub(crate) var2: String,
-    pub(crate) kind: String, // "num_num" | "num_cat"
+    pub(crate) kind: String, // "num_num" | "num_cat" | "cat_cat"
     pub(crate) variance_share: f64,
-    pub(crate) term_type: String, // "tensor_spline" | "varying_coeff" | "linear_interaction"
+    pub(crate) term_type: String, // "tensor_spline" | "varying_coeff" | "linear_interaction" | "level_table"
+    /// "kumo" for a pair read off Kumo's predictions, "data" for one that only
+    /// the check against the data found.
+    pub(crate) source: String,
+}
+
+impl DgpInteractionSpec {
+    /// Name of the column that `apply_transforms` adds for two label columns.
+    pub(crate) fn joint_column(&self) -> String {
+        format!("{}_x_{}", self.var1, self.var2)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -116,6 +127,13 @@ pub(crate) struct DgpDistributionSpec {
 pub(crate) struct DgpFidelitySpec {
     pub(crate) r2_additive: f64,
     pub(crate) r2_ga2m: f64,
+    /// Held-out R² on the data of an additive model in binned columns with
+    /// the pairs of this specification.
+    pub(crate) r2_data: f64,
+    /// Pairs the data still follow beyond this specification.
+    pub(crate) unexplained_pairs: Vec<String>,
+    /// Whether the main effects and pairs reproduce Kumo's predictions
+    /// (`r2_ga2m >= 0.95`) and no pair is left in the data.
     pub(crate) glass_box_sufficient: bool,
     pub(crate) residual_share: f64,
     pub(crate) higher_order_features: Vec<String>,
@@ -197,6 +215,11 @@ impl DgpSpecData {
             .iter()
             .map(|i| i.term_type.as_str())
             .collect();
+        let source: Vec<&str> = self
+            .interactions
+            .iter()
+            .map(|i| i.source.as_str())
+            .collect();
 
         DataFrame::new_infer_height(vec![
             Column::new("var1".into(), var1),
@@ -204,6 +227,7 @@ impl DgpSpecData {
             Column::new("kind".into(), kind),
             Column::new("variance_share".into(), share),
             Column::new("term_type".into(), term_type),
+            Column::new("source".into(), source),
         ])
     }
 
@@ -260,6 +284,20 @@ impl DgpSpecData {
                     .collect();
                 extra_cols.push(Column::new(format!("log_{}", fs.feature).into(), vals));
             }
+        }
+
+        for inter in self.interactions.iter().filter(|i| i.kind == "cat_cat") {
+            let (Ok(a), Ok(b)) = (out.column(&inter.var1), out.column(&inter.var2)) else {
+                continue;
+            };
+            let (a, b) = (a.cast(&DataType::String)?, b.cast(&DataType::String)?);
+            let vals: Vec<String> = a
+                .str()?
+                .iter()
+                .zip(b.str()?.iter())
+                .map(|(a, b)| format!("{}:{}", a.unwrap_or("(missing)"), b.unwrap_or("(missing)")))
+                .collect();
+            extra_cols.push(Column::new(inter.joint_column().into(), vals));
         }
 
         if include_indices {
@@ -405,6 +443,8 @@ impl DgpSpecData {
                     } else {
                         terms.push(format!("bols({c1}, by={c2})"));
                     }
+                } else if inter.kind == "cat_cat" {
+                    terms.push(format!("bols({})", inter.joint_column()));
                 }
             }
         }
@@ -600,15 +640,30 @@ impl DgpSpecData {
             self.target, self.coverage.p_input, self.coverage.p_selected, self.coverage.p_dropped
         ));
         out.push_str(&format!(
-            "  Fidelity ceiling: R²_add = {:.3}, R²_GA2M = {:.3} ({})\n",
+            "  Share of Kumo's predictions reproduced: main effects {:.3}, with pairs {:.3}{}\n",
             self.fidelity.r2_additive,
             self.fidelity.r2_ga2m,
-            if self.fidelity.glass_box_sufficient {
-                "glass-box GA2M sufficient"
+            if self.fidelity.r2_ga2m >= 0.95 {
+                ""
             } else {
-                "higher-order (>=3-way) structure present"
+                " (three-way or finer structure is left)"
             }
         ));
+        out.push_str(&format!(
+            "  Against the data: held-out R² {:.3} for binned main effects and these pairs; {}\n",
+            self.fidelity.r2_data,
+            if self.fidelity.unexplained_pairs.is_empty() {
+                "no pair is left in the residuals".to_string()
+            } else {
+                format!(
+                    "pairs still left: {}",
+                    self.fidelity.unexplained_pairs.join(", ")
+                )
+            }
+        ));
+        out.push_str(
+            "  Not checked: earlier values of a column, slopes and shifts of single groups.\n",
+        );
         out.push_str(&format!(
             "  Distribution: family={}, target_transform={}, heteroscedastic={} (scale_cv={:.2}, tail_ratio={:.2})\n",
             self.distribution.recommended_family,
@@ -635,8 +690,8 @@ impl DgpSpecData {
             out.push_str("  Pairwise interactions:\n");
             for inter in &self.interactions {
                 out.push_str(&format!(
-                    "    - {} × {} ({}, share={:.3})\n",
-                    inter.var1, inter.var2, inter.term_type, inter.variance_share
+                    "    - {} × {} ({}, share={:.3}, from {})\n",
+                    inter.var1, inter.var2, inter.term_type, inter.variance_share, inter.source
                 ));
             }
         }
@@ -1341,6 +1396,36 @@ pub(crate) fn run_dgp_spec_discovery(
         kept.into_iter().map(|(f, _)| f).collect()
     };
 
+    // Pairs in the data, over all columns: a column that matters only together
+    // with another shows no main effect and may have been left out above.
+    let check_df = sample_rows(&clean_df, 20_000, opts.seed.wrapping_add(31))?;
+    let check_y = numeric_values(&check_df, target)?;
+    let check_labels = label_columns(&check_df, &all_feats)?;
+    let mut check_columns = Vec::with_capacity(all_feats.len());
+    for (f, &label) in all_feats.iter().zip(&check_labels) {
+        check_columns.push(if label {
+            Values::Label(string_values(&check_df, f)?)
+        } else {
+            Values::Number(numeric_values(&check_df, f)?)
+        });
+    }
+    let mut check_order: Vec<usize> = (0..check_y.len()).collect();
+    check_order.shuffle(&mut ChaCha8Rng::seed_from_u64(opts.seed.wrapping_add(32)));
+    let max_pairs = if opts.include_interactions {
+        opts.max_interactions
+    } else {
+        0
+    };
+    let in_data = check_pairs(&check_y, &check_columns, &[], &check_order, max_pairs);
+    let mut selected_features = selected_features;
+    for pair in &in_data.found {
+        for j in [pair.left, pair.right] {
+            if !selected_features.contains(&all_feats[j]) {
+                selected_features.push(all_feats[j].clone());
+            }
+        }
+    }
+
     let sel_set: HashSet<&str> = selected_features.iter().map(String::as_str).collect();
     let dropped_features: Vec<String> = all_feats
         .iter()
@@ -1817,6 +1902,7 @@ pub(crate) fn run_dgp_spec_discovery(
                                 kind: "num_num".to_string(),
                                 variance_share: share,
                                 term_type: term_type.to_string(),
+                                source: "kumo".to_string(),
                             },
                             vals,
                         ));
@@ -1913,6 +1999,7 @@ pub(crate) fn run_dgp_spec_discovery(
                                 kind: "num_cat".to_string(),
                                 variance_share: share,
                                 term_type: "varying_coeff".to_string(),
+                                source: "kumo".to_string(),
                             },
                             vals,
                         ));
@@ -1943,8 +2030,50 @@ pub(crate) fn run_dgp_spec_discovery(
         }
         multi_ols_r2(&cols, &f_kumo_base[..n2]).max(r2_additive)
     };
-    let interactions: Vec<DgpInteractionSpec> =
+    let mut interactions: Vec<DgpInteractionSpec> =
         raw_inters.into_iter().map(|(spec, _)| spec).collect();
+    let place = |name: &str| all_feats.iter().position(|f| f == name);
+    for pair in &in_data.found {
+        let (a, b) = (&all_feats[pair.left], &all_feats[pair.right]);
+        if interactions
+            .iter()
+            .any(|i| (&i.var1 == a && &i.var2 == b) || (&i.var1 == b && &i.var2 == a))
+        {
+            continue;
+        }
+        let (label_a, label_b) = (check_labels[pair.left], check_labels[pair.right]);
+        let levels = |name: &str| {
+            feature_specs
+                .iter()
+                .find(|f| f.feature == name)
+                .map_or(0, |f| f.n_unique)
+        };
+        let (var1, var2, kind, term_type) = match (label_a, label_b) {
+            (true, true) => (a, b, "cat_cat", "level_table"),
+            (true, false) => (b, a, "num_cat", "varying_coeff"),
+            (false, true) => (a, b, "num_cat", "varying_coeff"),
+            (false, false) if levels(a) > 5 && levels(b) > 5 => (a, b, "num_num", "tensor_spline"),
+            (false, false) => (a, b, "num_num", "linear_interaction"),
+        };
+        interactions.push(DgpInteractionSpec {
+            var1: var1.clone(),
+            var2: var2.clone(),
+            kind: kind.to_string(),
+            variance_share: pair.share,
+            term_type: term_type.to_string(),
+            source: "data".to_string(),
+        });
+    }
+    let known: Vec<(usize, usize)> = interactions
+        .iter()
+        .filter_map(|i| Some((place(&i.var1)?, place(&i.var2)?)))
+        .collect();
+    let after = check_pairs(&check_y, &check_columns, &known, &check_order, 5);
+    let unexplained_pairs: Vec<String> = after
+        .found
+        .iter()
+        .map(|p| format!("{} × {}", all_feats[p.left], all_feats[p.right]))
+        .collect();
     timings.insert("layer4_inter".to_string(), t0.elapsed().as_secs_f64());
 
     // =========================================================================
@@ -2105,7 +2234,9 @@ pub(crate) fn run_dgp_spec_discovery(
     let fidelity = DgpFidelitySpec {
         r2_additive,
         r2_ga2m,
-        glass_box_sufficient: r2_ga2m >= 0.95,
+        r2_data: after.r2,
+        glass_box_sufficient: r2_ga2m >= 0.95 && unexplained_pairs.is_empty(),
+        unexplained_pairs,
         residual_share: (1.0 - r2_ga2m).max(0.0),
         higher_order_features,
     };
@@ -2253,11 +2384,14 @@ mod tests {
                 kind: "num_cat".into(),
                 variance_share: 0.14,
                 term_type: "varying_coeff".into(),
+                source: "kumo".into(),
             }],
             indices: vec![],
             fidelity: DgpFidelitySpec {
                 r2_additive: 0.89,
                 r2_ga2m: 0.99,
+                r2_data: 0.8,
+                unexplained_pairs: vec![],
                 glass_box_sufficient: true,
                 residual_share: 0.01,
                 higher_order_features: vec!["smoker".into(), "bmi".into()],
