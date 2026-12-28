@@ -1636,6 +1636,86 @@ discovery and holdout samples. See the
 [methodology](book/methodology/trajectory_slices.ipynb) and
 [case studies](book/case_studies/trajectory_slice_cases.ipynb).
 
+### Calendar cycles of a series
+
+The series detector reads a cycle from the autocorrelation of what a
+line or a level shift leaves. A weekly cycle that is small against
+persistent noise, or a yearly cycle in two years of daily data, does
+not show there. On an evenly spaced date or datetime axis the periods
+to look for are known, so each one the axis allows is fitted
+directly: a day (steps of six hours or less, over at least four
+days), a week (steps of 42 hours or less that divide a week, over at
+least four weeks) and a year (steps of two months or less, over at
+least 1.9 years). The fit is least squares on a line along the axis
+plus up to three sine and cosine pairs per day or week and two per
+year.
+
+A cycle is kept when dropping its terms costs at least 3% of the
+series' variance and the F test for those terms gives p < 0.001.
+The test is deflated for the residuals' lag-1 autocorrelation at
+the cycle's own frequency: by (1 + rho) / (1 - rho) for a yearly
+cycle in daily data, and by about one for a weekly cycle, where
+AR(1) noise has little more power than white noise. A yearly cycle
+must also repeat: the series is cut into as many equal windows as it
+spans whole years, and in each window the monthly means of what the
+line and the other cycles leave must correlate at 0.3 or better with
+the fitted cycle's monthly profile. A level collapse over one spring
+projects onto the yearly terms but fails this check. Each kept cycle
+is a `cycle` statement naming its highest and lowest weekday, month
+or hour and the distance between them. Its evidence holds `period`
+(`1 day`, `7 days` or `1 year`, spelled as the lag scan spells it),
+`cycle` (`daily`, `weekly` or `yearly`), `lag_steps`, `harmonics`,
+`variance_share`, `p_value`, `highest`, `lowest` and `range`.
+
+When a cycle is kept, the trend and the persistence are read from
+what the cycles leave. A trend is stated when a line explains at
+least 10% of that remainder (rather than the 30% asked of the raw
+series), explains more than a single level shift, and clears the
+same autocorrelation-deflated t-test at p < 0.001. Persistence is
+the lag-1 autocorrelation after the trend or level shift is also
+removed. Both list the removed cycles under `cycles_removed`. A
+trend read once the cycles are removed replaces the plain line's
+trend, which partial years of a yearly cycle can bias. When no cycle
+is kept, the pass works as before. In the digest each
+series statement about a measure is its own line, so a cycle, a
+trend and persistence are not hidden behind a change statement on
+the same measure.
+
+### Variance of what the fitted structure leaves
+
+On a regularly spaced axis, with or without calendar cycles, the
+series detector also tests what its fits leave (the trend or level
+shift, and any calendar cycles) for one change in variance. The test
+is the cumulative sum of squares of Inclán and Tiao with the
+long-run variance of the squares in its denominator (the kappa-2
+statistic of Sansó, Aragó and Carrion), a Bartlett kernel whose
+bandwidth comes from the squares' own lag-1 autocorrelation, so
+persistence and heavy tails in the remainder do not inflate it. Its
+null distribution is the supremum of a Brownian bridge. The change is
+stated as a `variance_change` statement when p < 0.01 and the
+standard deviations before and after differ by a factor of at least
+1.5; the location is the split where the cumulative sum departs
+furthest from a straight line, inside the middle 80% of the points.
+The claim names what was removed and gives both standard deviations;
+the evidence carries `breakpoint`, `sd_before`, `sd_after`,
+`statistic`, `p_value`, `bandwidth` and `removed`. The breaks
+detector's own variance break on the same measure, read from the raw
+series where the cycles and the trend move it, is then not stated,
+and its coverage entry says so.
+
+When no single change is stated, the pass checks whether calm and
+variable stretches alternate, as in a series that switches between
+regimes. The lag-1 autocorrelation of what the fits leave is taken
+out first (u[t] = e[t] - r e[t-1]), so persistence alone does not make
+the deviations cluster, and the sizes of the deviations are compared
+by rank, so a heavy tail does not either. A `spells` statement is
+made when the lag-1 rank autocorrelation of the sizes is at least
+0.15 and its z (the autocorrelation times the square root of the
+number of points) is at least 3.09. The claim gives the mean and
+standard deviation of the last 2% of the points (at least 20)
+against those of the whole series, since a forecast from the pooled
+figures ignores which kind of stretch the series is in.
+
 ### Slice shifts
 
 A slice shift (`associations` category, type `slice_shift`)

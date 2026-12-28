@@ -343,6 +343,26 @@ fn is_weak_association(finding: &Value) -> bool {
         })
 }
 
+/// The series pass describes one measure along the time axis
+/// several ways (a weekly cycle, a yearly cycle, a trend,
+/// persistence). Each is its own fact: keyed on the measure's columns
+/// alone they would share one line, and a change statement on the
+/// same measure could hide them all (issue #523). The key suffix is
+/// the statement's kind and period.
+fn series_fact_kind(finding: &Value) -> Option<String> {
+    let ev = finding
+        .get("evidence")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())?;
+    if ev.get("method").and_then(|m| str_field(m, "detector")) != Some("series") {
+        return None;
+    }
+    let metrics = ev.get("metrics");
+    let kind = metrics.and_then(|m| str_field(m, "kind")).unwrap_or("");
+    let period = metrics.and_then(|m| str_field(m, "period")).unwrap_or("");
+    Some(format!("series:{kind}:{period}"))
+}
+
 struct Fact<'a> {
     columns: BTreeSet<String>,
     rep: &'a Value,
@@ -355,6 +375,29 @@ fn digest_facts<'a>(findings: &'a [Value]) -> (Vec<Fact<'a>>, Vec<&'a Value>) {
     let mut facts: Vec<Fact<'a>> = Vec::new();
 
     for f in findings {
+        if let Some(kind) = series_fact_kind(f) {
+            let cols = digest_columns(f);
+            let mut key = cols.clone();
+            key.sort();
+            key.push(kind);
+            match by_key.get(&key) {
+                Some(&slot) => {
+                    if f64_field(f, "interestingness")
+                        > f64_field(facts[slot].rep, "interestingness")
+                    {
+                        facts[slot].rep = f;
+                    }
+                }
+                None => {
+                    by_key.insert(key, facts.len());
+                    facts.push(Fact {
+                        columns: cols.into_iter().collect(),
+                        rep: f,
+                    });
+                }
+            }
+            continue;
+        }
         let cols = digest_columns(f);
         if is_weak_association(f) {
             weak.push((f, cols));
